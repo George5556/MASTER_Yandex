@@ -1,5 +1,13 @@
 export { initLyrics } from "./lyrics";
-export { LYRICS_SETTINGS_KEYS } from "./settings";
+export { applyLrcOffset, parseLrcLines, type LrcLine } from "./lrc";
+export {
+  LYRICS_OFFSET_LIMITS,
+  LYRICS_SETTINGS_KEYS,
+  getLyricsOffsetMs,
+  normalizeLyricsOffsetMs,
+  saveLyricsOffsetMs,
+  updateLyricsOffsetMs,
+} from "./settings";
 export {
   deleteCustomLyrics,
   getCustomLyrics,

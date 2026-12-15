@@ -2,9 +2,9 @@ import { getTracksInfo } from "~/mod/features/utils/api";
 import { onYandexApiRequest, onYandexApiResponse } from "~/mod/features/utils/utils";
 
 import { findLrclibLyrics } from "./lrclib";
-import { isLrcLike, lrcToPlainText, plainToLrc, sanitizeLrc } from "./lrc";
+import { applyLrcOffset, isLrcLike, lrcToPlainText, plainToLrc, sanitizeLrc } from "./lrc";
 import { patchTracksInResponse } from "./metadata";
-import { ensureSettingsLoaded, getSettings, initSettings } from "./settings";
+import { ensureSettingsLoaded, getLyricsOffsetMs, getSettings, initSettings } from "./settings";
 import { getCachedLyrics, getCustomLyrics, setCachedLyrics } from "./storage";
 import { getKnownTrack, isTrackAllowed, readTrackInfo, rememberTrack } from "./track-cache";
 import type { LyricsFormat, ResolvedLyrics, TrackInfo } from "./types";
@@ -165,7 +165,9 @@ function resolveLyricsOnce(trackId: string, format: LyricsFormat): Promise<Resol
 }
 
 // Готовый LRC текущего трека для живых визуализаций (текст на фоне).
+// Сдвиг синхронизации применяется в parseLrcLines, поэтому здесь отдаём исходный LRC.
 export async function getSyncedLyricsText(trackId: string): Promise<string> {
+  await ensureSettingsLoaded();
   const resolved = await resolveLyricsOnce(trackId, "LRC");
   return resolved.text;
 }
@@ -236,7 +238,9 @@ export function initLyrics(): void {
 
     if (!resolved.text) return buildNotFoundResponse(format);
 
-    return textResponse(resolved.text);
+    // Встроенное караоке плеера получает LRC со сдвигом из настроек.
+    const text = format === "LRC" ? applyLrcOffset(resolved.text, getLyricsOffsetMs()) : resolved.text;
+    return textResponse(text);
   });
 
   // Разблокируем кнопку текста в метаданных трека.

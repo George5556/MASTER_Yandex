@@ -4,8 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { Sheet, SheetContent, SheetDescription, SheetTitle, SheetTrigger } from "@ui/components/ui/sheet";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/components/ui/tooltip";
 import { ScrollArea } from "@ui/components/ui/scroll-area";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { toast } from "sonner";
 import { Toaster } from "@ui/components/ui/sonner";
 
 import { Playground } from "@ui/components/playground";
@@ -25,6 +26,20 @@ import { Backgrounds } from "@ui/components/backgrounds";
 import { SeasonalParticles } from "@ui/components/seasonal-particles";
 import { ThemeLayer } from "@ui/components/theme-layer";
 import { EasterEggs } from "@ui/components/easter-eggs";
+import { MascotCat } from "@ui/components/mascot-cat";
+import { ThemeEditor } from "@ui/components/theme-editor";
+import { CinemaMode, toggleCinemaMode } from "~/mod/features/cinema";
+import { VinylMode, toggleVinylEnabled } from "~/mod/features/vinyl";
+import { CommandPalette, type CommandAction } from "~/mod/features/command-palette";
+import {
+  PerformanceMode,
+  getPerformanceMode,
+  normalizePerformanceMode,
+  setPerformanceMode,
+  PERFORMANCE_MODE_LABELS,
+} from "~/mod/features/performance";
+import { SEASON_KEYS } from "~/mod/features/seasons/secret";
+import { THEME_KEYS, THEME_LABELS, type ThemeId } from "~/mod/features/themes/secret-codes";
 
 import { Button } from "./components/ui/button";
 
@@ -154,6 +169,132 @@ export default function App() {
     };
   }, []);
 
+  const commandActions = useMemo<CommandAction[]>(() => {
+    const cycleSecretTheme = async () => {
+      const [unlockedRaw, activeRaw] = await Promise.all([
+        window.yandexMusicMod.getStorageValue(THEME_KEYS.unlocked),
+        window.yandexMusicMod.getStorageValue(THEME_KEYS.active),
+      ]);
+      const unlocked = Array.isArray(unlockedRaw)
+        ? unlockedRaw.filter((item): item is string => typeof item === "string" && item in THEME_LABELS)
+        : [];
+
+      if (unlocked.length === 0) {
+        setIsSheetOpen(true);
+        toast("Секретные темы ещё не открыты", {
+          description: "Введи код в «Фоны интерфейса» → «Секретный раздел».",
+        });
+        return;
+      }
+
+      const active = typeof activeRaw === "string" ? activeRaw : "";
+      const index = active ? unlocked.indexOf(active) : -1;
+      const next = index < 0 ? unlocked[0] : index === unlocked.length - 1 ? "" : unlocked[index + 1];
+      window.yandexMusicMod.setStorageValue(THEME_KEYS.active, next);
+      toast(next ? `Тема: ${THEME_LABELS[next as ThemeId]}` : "Тема: по умолчанию");
+    };
+
+    const toggleParticles = async () => {
+      const [enabledRaw, unlockedRaw] = await Promise.all([
+        window.yandexMusicMod.getStorageValue(SEASON_KEYS.enabled),
+        window.yandexMusicMod.getStorageValue(SEASON_KEYS.unlocked),
+      ]);
+
+      if (unlockedRaw !== true) {
+        setIsSheetOpen(true);
+        toast("Сезонные частицы ещё закрыты", {
+          description: "Введи код 0583 в «Фоны интерфейса» → «Секретный раздел».",
+        });
+        return;
+      }
+
+      const next = enabledRaw !== true;
+      window.yandexMusicMod.setStorageValue(SEASON_KEYS.enabled, next);
+      toast(next ? "Сезонные частицы включены" : "Сезонные частицы выключены");
+    };
+
+    const cyclePerformance = () => {
+      const order = ["off", "auto", "on"] as const;
+      const current = normalizePerformanceMode(getPerformanceMode());
+      const next = order[(order.indexOf(current) + 1) % order.length] ?? "off";
+      setPerformanceMode(next);
+      toast(`Производительность: ${PERFORMANCE_MODE_LABELS[next] ?? next}`);
+    };
+
+    return [
+      {
+        id: "cinema",
+        title: "Кино-режим",
+        hint: "Скрыть интерфейс, оставить фон и текст (F10 / Esc)",
+        keywords: ["кино", "cinema", "скрыть", "полный экран"],
+        run: () => {
+          const enabled = toggleCinemaMode();
+          toast(enabled ? "Кино-режим включён" : "Кино-режим выключен", {
+            description: enabled ? "Esc или F10 — выйти." : undefined,
+          });
+        },
+      },
+      {
+        id: "vinyl",
+        title: "Винил в плеере",
+        hint: "Крутящаяся обложка-пластинка и тонарм",
+        keywords: ["винил", "пластинка", "vinyl", "плеер"],
+        run: () => {
+          const next = toggleVinylEnabled();
+          toast(next ? "Винил включён" : "Винил выключен");
+        },
+      },
+      {
+        id: "theme",
+        title: "Сменить тему",
+        hint: "Переключить открытую секретную тему",
+        keywords: ["тема", "theme", "neon", "terminal", "vhs", "glass"],
+        run: () => void cycleSecretTheme(),
+      },
+      {
+        id: "particles",
+        title: "Сезонные частицы",
+        hint: "Снег, лепестки, листья или светлячки",
+        keywords: ["частицы", "снег", "particles", "сезон"],
+        run: () => void toggleParticles(),
+      },
+      {
+        id: "backgrounds",
+        title: "Фоны интерфейса",
+        hint: "Открыть меню мода — раздел фонов",
+        keywords: ["фон", "обои", "backgrounds"],
+        run: () => {
+          setIsSheetOpen(true);
+          toast("Открыл меню мода — раздел «Фоны интерфейса»");
+        },
+      },
+      {
+        id: "download",
+        title: "Скачать трек",
+        hint: "Открыть меню мода — блок загрузки",
+        keywords: ["скачать", "загрузка", "download"],
+        run: () => {
+          setIsSheetOpen(true);
+          toast("Открыл меню мода — блок «Скачать треки»");
+        },
+      },
+      {
+        id: "open-menu",
+        title: "Открыть меню мода",
+        hint: "Все настройки Yandex Music Mod",
+        keywords: ["меню", "настройки", "mod"],
+        run: () => setIsSheetOpen(true),
+      },
+      {
+        id: "performance",
+        title: "Режим производительности",
+        hint: "Переключить: выкл → авто → всегда включён",
+        keywords: ["производительность", "fps", "лаги", "performance"],
+        run: cyclePerformance,
+      },
+    ];
+  }, []);
+
   const sheetTrigger = (
     <>
       <SheetTrigger className="flex w-full min-w-0 max-w-full shrink-0 items-center justify-center gap-2 overflow-hidden rounded-full border-2 border-[var(--ym-outline-color-primary-disabled)] px-2 py-[5px] text-[var(--ym-controls-color-primary-text-enabled_variant)] transition-colors duration-100 ease-in-out hover:bg-[var(--ym-surface-color-primary-enabled-list)]">
@@ -188,13 +329,8 @@ export default function App() {
           ></div>
 
           <div className="bg-secondary/20 m-3 mb-0 flex justify-between rounded-md border px-4 py-2 shadow-sm">
-            <div className="flex items-center gap-2">
-              <div
-                className="h-6 w-6 bg-contain bg-no-repeat"
-                style={{
-                  backgroundImage: `url(${logo})`,
-                }}
-              />
+            <div className="flex items-center gap-3">
+              <MascotCat />
               <div className="flex flex-col leading-tight">
                 <div className="flex items-baseline gap-1.5">
                   <span className="text-foreground text-base font-semibold">Yandex Music Mod</span>
@@ -269,8 +405,10 @@ export default function App() {
             <Lyrics />
             <Backgrounds />
             <CustomThemes />
+            <ThemeEditor />
             <FontChanger />
             <ScaleChanger />
+            <PerformanceMode />
             <AutoBestQuality />
 
             <Settings />
@@ -330,6 +468,9 @@ export default function App() {
           </div>
         </SheetContent>
       </Sheet>
+      <CinemaMode />
+      <VinylMode />
+      <CommandPalette actions={commandActions} />
     </ThemeProvider>
   );
 }

@@ -1,0 +1,67 @@
+units("mm")
+
+# Low-poly sitting cat mascot. Facing -Y, Z up.
+def ring(w, d, cy=0, n=8) = [(w/2 * cos(2*pi*i/n), cy + d/2 * sin(2*pi*i/n)) for i in range(n)]
+
+fur = (0.89, 0.75, 0.57)
+fur_dark = (0.68, 0.53, 0.38)
+black = (0.045, 0.04, 0.04)
+
+# Body: pear-shaped sitting torso
+body = loft([
+  (0, ring(62, 56, 8)),
+  (22, ring(72, 64, 8)),
+  (58, ring(66, 60, 10)),
+  (92, ring(54, 52, 10)),
+  (122, ring(40, 40, 8)),
+  (142, ring(34, 32, 6))
+]) | mat("fur", color=fur, roughness=0.88)
+
+# Head: wide-cheek low-poly block
+head = loft([
+  (108, ring(56, 50, -8)),
+  (130, ring(92, 74, -12)),
+  (154, ring(104, 80, -14)),
+  (176, ring(92, 72, -12)),
+  (194, ring(66, 54, -8)),
+  (204, ring(36, 30, -6))
+]) | mat("fur", color=fur, roughness=0.88)
+
+# Ears (triangular prisms standing on the head)
+_ear = extrude2d([(-21, 0), (23, 0), (6, 34)], 0, 20)
+ear_l = _ear | rot(90, 0, 0) | rot(0, -14, 0) | move(-28, -2, 184) | mat("fur", color=fur, roughness=0.88)
+ear_r = _ear | rot(90, 0, 0) | rot(0, 14, 0) | move(28, -2, 184) | mat("fur", color=fur, roughness=0.88)
+
+# Inner ears
+_inner = extrude2d([(-12, 4), (13, 4), (4, 22)], 0, 2)
+inner_l = _inner | rot(90, 0, 0) | rot(0, -14, 0) | move(-28, -5, 187) | mat("fur_dark", color=fur_dark, roughness=0.9)
+inner_r = _inner | rot(90, 0, 0) | rot(0, 14, 0) | move(28, -5, 187) | mat("fur_dark", color=fur_dark, roughness=0.9)
+
+# Snout / muzzle
+muzzle = icosphere(17, subdiv=1) | scale(0.95, 0.75, 0.65) | move(0, -54, 145) | mat("fur", color=fur, roughness=0.88)
+
+# Eyes (slanted black triangles on the face, thick enough to embed into the head)
+_eye = extrude2d([(-36, 175), (-10, 166), (-31, 160)], 0, 10)
+eye_l = _eye | rot(90, 0, 0) | move(0, -42, 0) | mat("eye", color=black, roughness=0.45)
+eye_r = _eye | mirror(x) | rot(90, 0, 0) | move(0, -42, 0) | mat("eye", color=black, roughness=0.45)
+
+# Nose
+_nose = extrude2d([(-8, 160), (8, 160), (0, 149)], 0, 12)
+nose = _nose | rot(90, 0, 0) | move(0, -60, 0) | mat("nose", color=black, roughness=0.45)
+
+# Front legs: one bent/raised, one resting
+arm_raised = tube([(-28, -8, 110), (-49, -25, 84), (-55, -36, 96)], r=11.5) | mat("fur", color=fur, roughness=0.88)
+paw_raised = icosphere(15.5, subdiv=1) | scale(0.95, 1.0, 0.85) | move(-56, -39, 108) | mat("fur", color=fur, roughness=0.88)
+arm_rest = tube([(26, -10, 108), (31, -30, 62), (28, -44, 18)], r=11.5) | mat("fur", color=fur, roughness=0.88)
+paw_rest = icosphere(15.5, subdiv=1) | scale(0.95, 1.35, 0.65) | move(28, -55, 10) | mat("fur", color=fur, roughness=0.88)
+
+# Hind legs and feet
+haunch_l = icosphere(40, subdiv=1) | scale(0.72, 0.9, 0.9) | move(-48, 12, 38) | mat("fur", color=fur, roughness=0.88)
+haunch_r = icosphere(40, subdiv=1) | scale(0.72, 0.9, 0.9) | move(48, 12, 38) | mat("fur", color=fur, roughness=0.88)
+foot_l = icosphere(22, subdiv=1) | scale(0.8, 1.45, 0.55) | move(-48, -30, 10) | mat("fur", color=fur, roughness=0.88)
+foot_r = icosphere(22, subdiv=1) | scale(0.8, 1.45, 0.55) | move(48, -30, 10) | mat("fur", color=fur, roughness=0.88)
+
+# Tail curling around the left side
+tail = tube([(0, 34, 14), (-42, 40, 12), (-78, 24, 12), (-88, -10, 12), (-72, -44, 14), (-48, -55, 16), (-40, -56, 30)], r=11) | mat("fur", color=fur, roughness=0.88)
+
+cat_parts = [body, head, ear_l, ear_r, inner_l, inner_r, muzzle, eye_l, eye_r, nose, arm_raised, paw_raised, arm_rest, paw_rest, haunch_l, haunch_r, foot_l, foot_r, tail]

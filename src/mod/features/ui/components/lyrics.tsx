@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { getCustomLyrics, setCustomLyrics, deleteCustomLyrics } from "~/mod/features/lyrics/storage";
-import { LYRICS_SETTINGS_KEYS } from "~/mod/features/lyrics/settings";
+import {
+  LYRICS_OFFSET_LIMITS,
+  LYRICS_SETTINGS_KEYS,
+  normalizeLyricsOffsetMs,
+  saveLyricsOffsetMs,
+} from "~/mod/features/lyrics/settings";
 import { readCurrentTrack, type CurrentTrack } from "~/mod/features/lyrics/current-track";
 
 import { ExpandableCard } from "@ui/components/ui/expandable-card";
@@ -14,11 +19,19 @@ import { toast } from "sonner";
 
 import { Info, Music2, RefreshCw, Save, Trash2 } from "lucide-react";
 
+function formatOffset(offsetMs: number): string {
+  if (offsetMs === 0) return "0 с";
+  const sign = offsetMs > 0 ? "+" : "-";
+  const seconds = Math.abs(offsetMs) / 1000;
+  return `${sign}${seconds.toFixed(2).replace(/\.?0+$/, "")} с`;
+}
+
 export function Lyrics() {
   const [enabled, setEnabled] = useState(true);
   const [preferSynced, setPreferSynced] = useState(true);
   const [unlockNonMusic, setUnlockNonMusic] = useState(false);
   const [useLrclib, setUseLrclib] = useState(true);
+  const [offsetMs, setOffsetMs] = useState(0);
 
   const [track, setTrack] = useState<CurrentTrack | null>(null);
   const [customText, setCustomText] = useState("");
@@ -45,17 +58,19 @@ export function Lyrics() {
 
   useEffect(() => {
     (async () => {
-      const [savedEnabled, savedPreferSynced, savedUnlockNonMusic, savedUseLrclib] = await Promise.all([
+      const [savedEnabled, savedPreferSynced, savedUnlockNonMusic, savedUseLrclib, savedOffsetMs] = await Promise.all([
         window.yandexMusicMod.getStorageValue(LYRICS_SETTINGS_KEYS.enabled),
         window.yandexMusicMod.getStorageValue(LYRICS_SETTINGS_KEYS.preferSynced),
         window.yandexMusicMod.getStorageValue(LYRICS_SETTINGS_KEYS.unlockNonMusic),
         window.yandexMusicMod.getStorageValue(LYRICS_SETTINGS_KEYS.useLrclib),
+        window.yandexMusicMod.getStorageValue(LYRICS_SETTINGS_KEYS.offsetMs),
       ]);
 
       setEnabled(savedEnabled !== false);
       setPreferSynced(savedPreferSynced !== false);
       setUnlockNonMusic(savedUnlockNonMusic === true);
       setUseLrclib(savedUseLrclib !== false);
+      setOffsetMs(normalizeLyricsOffsetMs(savedOffsetMs));
 
       void refreshTrack();
     })();
@@ -103,6 +118,10 @@ export function Lyrics() {
       console.error("[Lyrics] Failed to delete custom lyrics:", error);
       toast.error("Не удалось удалить текст");
     }
+  };
+
+  const changeOffset = (nextOffsetMs: number) => {
+    setOffsetMs(saveLyricsOffsetMs(nextOffsetMs));
   };
 
   return (
@@ -169,6 +188,43 @@ export function Lyrics() {
             <Label htmlFor="lyrics-prefer-synced-toggle" className="cursor-pointer">
               Предпочитать синхронизированный текст
             </Label>
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-col gap-0.5">
+                <Label>Сдвиг синхронизации</Label>
+                <span className="text-muted-foreground text-xs">
+                  Если текст отстаёт от музыки — увеличьте сдвиг, если спешит — уменьшите. Применится после переключения
+                  трека.
+                </span>
+              </div>
+              <span className="text-muted-foreground shrink-0 text-xs font-medium tabular-nums" aria-live="polite">
+                {formatOffset(offsetMs)}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => changeOffset(offsetMs - LYRICS_OFFSET_LIMITS.stepMs)}
+                disabled={offsetMs <= LYRICS_OFFSET_LIMITS.minMs}
+              >
+                -0.5 с
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => changeOffset(offsetMs + LYRICS_OFFSET_LIMITS.stepMs)}
+                disabled={offsetMs >= LYRICS_OFFSET_LIMITS.maxMs}
+              >
+                +0.5 с
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => changeOffset(0)} disabled={offsetMs === 0}>
+                Сброс
+              </Button>
+            </div>
           </div>
 
           <div className="flex items-center gap-3">

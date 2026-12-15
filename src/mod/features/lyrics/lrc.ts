@@ -1,5 +1,8 @@
+import { getLyricsOffsetMs } from "./settings";
+
 const LEADING_TIMESTAMPS = /^\s*((?:\[\d{1,3}:\d{1,2}(?::\d{1,2})?(?:[.:]\d{1,3})?\])+)/;
 const TIMESTAMP = /\[(\d{1,3}):(\d{1,2})(?::(\d{1,2}))?(?:[.:](\d{1,3}))?\]/;
+const ANY_TIMESTAMP = /\[(\d{1,3}):(\d{1,2})(?::(\d{1,2}))?(?:[.:](\d{1,3}))?\]/g;
 const WORD_TIMESTAMP = /<\d{1,3}:\d{1,2}(?::\d{1,2})?(?:[.:]\d{1,3})?>/g;
 const INLINE_TIMESTAMP = /\[\d{1,3}:\d{1,2}(?::\d{1,2})?(?:[.:]\d{1,3})?\]/g;
 const LEADING_TAGS =
@@ -117,12 +120,61 @@ export interface LrcLine {
   text: string;
 }
 
+function parseTimestampParts(first: string, second: string, third?: string, fraction?: string): number | null {
+  const firstValue = Number(first);
+  const secondValue = Number(second);
+  if (!Number.isFinite(firstValue) || !Number.isFinite(secondValue)) return null;
+
+  const fractionMs = Number((fraction ?? "").padEnd(3, "0").slice(0, 3));
+  const millis = Number.isFinite(fractionMs) ? fractionMs : 0;
+
+  if (third === undefined) {
+    return (firstValue * 60 + secondValue) * 1000 + millis;
+  }
+
+  const thirdValue = Number(third);
+  if (!Number.isFinite(thirdValue)) return null;
+
+  return (firstValue * 60 + secondValue) * 60_000 + thirdValue * 1000 + millis;
+}
+
+function formatMsTimestamp(totalMs: number): string {
+  const totalCentiseconds = Math.round(Math.max(0, totalMs) / 10);
+  const centiseconds = totalCentiseconds % 100;
+  const totalSeconds = Math.floor(totalCentiseconds / 100);
+  const seconds = totalSeconds % 60;
+  const minutes = Math.floor(totalSeconds / 60);
+
+  return `[${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}.${String(centiseconds).padStart(2, "0")}]`;
+}
+
+// Сдвигает таймкоды LRC: положительный offsetMs — строки появляются позже, отрицательный — раньше.
+// Нужен и приложению (караоке), и живому тексту на фоне; хранимая в кэше LRC остаётся без сдвига.
+export function applyLrcOffset(rawLrc: string, offsetMs: number = getLyricsOffsetMs()): string {
+  if (!rawLrc) return "";
+  if (!Number.isFinite(offsetMs) || offsetMs === 0) return rawLrc;
+
+  return rawLrc.replace(ANY_TIMESTAMP, (match, first, second, third, fraction) => {
+    const baseMs = parseTimestampParts(
+      String(first),
+      String(second),
+      third as string | undefined,
+      fraction as string | undefined,
+    );
+    if (baseMs === null) return match;
+
+    return formatMsTimestamp(Math.max(0, baseMs + offsetMs));
+  });
+}
+
 // Разбирает LRC в плоский список строк — нужен для живого текста на фоне.
-export function parseLrcLines(rawLrc: string): LrcLine[] {
+// Сдвиг из настроек применяется здесь, поэтому потребителям достаточно parseLrcLines.
+export function parseLrcLines(rawLrc: string, offsetMs: number = getLyricsOffsetMs()): LrcLine[] {
   if (!rawLrc) return [];
 
   const timestampRe = /\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]/g;
-  const lines: LrcLine[] = [];
+  const shiftMs = Number.isFinite(offsetMs) ? offsetMs : 0;
+  const parsed: Array<LrcLine & { rawTimeMs: number }> = [];
 
   for (const rawLine of rawLrc.replace(/^\uFEFF/, "").split(/\r?\n/)) {
     const matches = [...rawLine.matchAll(timestampRe)];
@@ -135,12 +187,13 @@ export function parseLrcLines(rawLrc: string): LrcLine[] {
       const minutes = Number(match[1]);
       const seconds = Number(match[2]);
       const fraction = (match[3] ?? "").padEnd(3, "0").slice(0, 3);
-      const timeMs = (minutes * 60 + seconds) * 1000 + Number(fraction);
+      const rawTimeMs = (minutes * 60 + seconds) * 1000 + Number(fraction);
+      const timeMs = Math.max(0, rawTimeMs + shiftMs);
 
-      lines.push({ timeMs, text });
+      parsed.push({ timeMs, text, rawTimeMs });
     }
   }
 
-  lines.sort((a, b) => a.timeMs - b.timeMs);
-  return lines;
+  parsed.sort((a, b) => a.timeMs - b.timeMs || a.rawTimeMs - b.rawTimeMs);
+  return parsed.map(({ timeMs, text }) => ({ timeMs, text }));
 }

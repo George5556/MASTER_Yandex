@@ -4,6 +4,11 @@ import { getSyncedLyricsText } from "~/mod/features/lyrics/lyrics";
 import { parseLrcLines, type LrcLine } from "~/mod/features/lyrics/lrc";
 
 import { refreshBackground, setLivingCover } from "~/mod/features/backgrounds/backgrounds";
+import {
+  initPerformanceMode,
+  isPerformanceLite,
+  PERFORMANCE_LITE_CLASS,
+} from "~/mod/features/performance/mode";
 import { ensureVisualsLoaded, getVisualsSettings } from "./settings";
 
 const LAYER_ID = "yandex-music-mod-lyric";
@@ -83,6 +88,12 @@ const TEXT_STYLE = `
   html.mod-window-blurred #${LAYER_ID},
   html.mod-window-blurred #${LAYER_ID} > span {
     transition: none;
+  }
+
+  html.${PERFORMANCE_LITE_CLASS} #${LAYER_ID},
+  html.${PERFORMANCE_LITE_CLASS} #${LAYER_ID} > span {
+    transition: none !important;
+    text-shadow: none !important;
   }
 `;
 
@@ -182,7 +193,8 @@ function showLine(text: string | null): void {
     // Новая строка начинается с чистого листа, без обратной анимации заливки.
     layer.style.transition = "none";
     layer.style.setProperty("--yandex-music-mod-lyric-progress", "0%");
-    void layer.offsetWidth;
+    // В лёгком режиме переходы отключены CSS, поэтому принудительный reflow не нужен.
+    if (!isPerformanceLite()) void layer.offsetWidth;
     layer.style.transition = "";
 
     textNode.style.opacity = "1";
@@ -355,18 +367,23 @@ async function tick(): Promise<void> {
     }
 
     if (wantsAurora) {
-      const ratio = positionSec !== null && durationSec ? positionSec / durationSec : 0;
-      const hue = Math.round((205 + Math.min(1, Math.max(0, ratio)) * 260) % 360);
       const strength = settings.auroraIntensity / 100;
-
-      if (hue !== lastAuroraHue) {
-        lastAuroraHue = hue;
-        document.documentElement.style.setProperty("--mod-aurora-hue", String(hue));
-      }
 
       if (strength !== lastAuroraStrength) {
         lastAuroraStrength = strength;
         document.documentElement.style.setProperty("--mod-aurora-strength", String(strength));
+      }
+
+      // В лёгком режиме анимация свечения уже остановлена, а сдвиг оттенка
+      // каждый тик заставлял бы плеер перерисовываться без видимой пользы.
+      if (!isPerformanceLite()) {
+        const ratio = positionSec !== null && durationSec ? positionSec / durationSec : 0;
+        const hue = Math.round((205 + Math.min(1, Math.max(0, ratio)) * 260) % 360);
+
+        if (hue !== lastAuroraHue) {
+          lastAuroraHue = hue;
+          document.documentElement.style.setProperty("--mod-aurora-hue", String(hue));
+        }
       }
     }
 
@@ -425,6 +442,8 @@ function start(): void {
 export function initLiveVisuals(): void {
   if (initialized) return;
   initialized = true;
+
+  initPerformanceMode();
 
   const boot = () => {
     ensureStyle();

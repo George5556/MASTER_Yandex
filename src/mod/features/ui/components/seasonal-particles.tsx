@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import Snowfall from "react-snowfall";
 
 import { SEASON_KEYS, currentSeason, type SeasonMode } from "~/mod/features/seasons/secret";
+import { usePerformanceLite } from "~/mod/features/performance/hooks";
 
 type ResolvedSeason = Exclude<SeasonMode, "auto">;
 
@@ -180,6 +181,7 @@ export function SeasonalParticles() {
   const reducedMotion = usePrefersReducedMotion();
   const pageVisible = usePageVisible();
   const windowFocused = useWindowFocused();
+  const performanceLite = usePerformanceLite();
 
   useEffect(() => {
     (async () => {
@@ -213,9 +215,9 @@ export function SeasonalParticles() {
 
   if (!unlocked || !enabled) return null;
 
-  // Скрытая вкладка, неактивное окно и reduced-motion: частицы не рисуются вообще — rAF
-  // останавливается вместе с canvas, количество и вид частиц те же.
-  if (reducedMotion || !pageVisible || !windowFocused) return null;
+  // Скрытая вкладка, неактивное окно, reduced-motion и лёгкий режим: частицы
+  // не рисуются вообще — rAF останавливается вместе с canvas.
+  if (reducedMotion || !pageVisible || !windowFocused || performanceLite) return null;
 
   return (
     <Snowfall

@@ -1,28 +1,45 @@
-import { useMemo, useState, useEffect, useRef } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
-import { isPlaying, getProgress, getTrackMeta } from "~/mod/features/utils/player";
+import { getTrackMeta } from "~/mod/features/utils/player";
 import {
   getAlbumTracks,
   getArtistTracks,
   getPlaylistTracks,
-  getTrackUrl,
   getTracksInfo,
   QualityEnum,
 } from "~/mod/features/utils/api";
+import { downloadQueue, getQueueStats } from "~/mod/features/downloads/queue";
+import { formatTrackLabel, isTrackAvailable } from "~/mod/features/downloads/track-meta";
+import type { DownloadItemStatus } from "~/mod/features/downloads/types";
+import { useDownloadQueue } from "~/mod/features/downloads/use-download-queue";
 
 import { ExpandableCard } from "@ui/components/ui/expandable-card";
 import { Button } from "@ui/components/ui/button";
-import { If } from "@ui/components/ui/if";
 import { Progress } from "@ui/components/ui/progress";
 import { toast } from "sonner";
-import { Alert, AlertDescription } from "@ui/components/ui/alert";
+import { Alert } from "@ui/components/ui/alert";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui/components/ui/select";
 import { Input } from "@ui/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/components/ui/tooltip";
+import { cn } from "@ui/lib/utils";
 
-import { Info, FolderOpen, Folder, Download } from "lucide-react";
-import * as Sentry from "@sentry/react";
+import {
+  CircleAlert,
+  CircleCheck,
+  Clock,
+  Download,
+  Folder,
+  FolderOpen,
+  Info,
+  LoaderCircle,
+  Play,
+  Plus,
+  RotateCcw,
+  Square,
+  Trash2,
+  X,
+} from "lucide-react";
 
 enum pageTypeEnum {
   OTHER,
@@ -37,14 +54,48 @@ const qualityLabels: Record<QualityEnum, string> = {
   [QualityEnum.LQ]: "Низкое",
 };
 
+const TRACK_INFO_CHUNK_SIZE = 50;
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function QueueStatusIcon({ status }: { status: DownloadItemStatus }) {
+  if (status === "downloading") {
+    return <LoaderCircle className="h-4 w-4 animate-spin text-primary" />;
+  }
+  if (status === "done") {
+    return <CircleCheck className="h-4 w-4 text-emerald-500" />;
+  }
+  if (status === "error") {
+    return <CircleAlert className="h-4 w-4 text-destructive" />;
+  }
+  return <Clock className="h-4 w-4 text-muted-foreground" />;
+}
+
+function getItemStatusText(status: DownloadItemStatus, error?: string): string {
+  switch (status) {
+    case "downloading":
+      return "Скачивается…";
+    case "done":
+      return "Готово";
+    case "error":
+      return error ? `Ошибка: ${error}` : "Ошибка";
+    default:
+      return "В очереди";
+  }
+}
+
 export function Downloader() {
   const [downloadType, setDownloadType] = useState(pageTypeEnum.OTHER);
   const [downloadQuality, setDownloadQuality] = useState(QualityEnum.LOSSLESS);
-  const [isDownloading, setIsDownloading] = useState(false);
-  const [downloadProgress, setDownloadProgress] = useState(0);
-  const [downloadStatusText, setDownloadStatusText] = useState("");
   const [downloadFolderPath, setDownloadFolderPath] = useState<string | null>(null);
-  const downloadCancelledRef = useRef(false);
+  const [isPreparing, setIsPreparing] = useState(false);
+  const [prepareProgress, setPrepareProgress] = useState(0);
+  const [prepareStatusText, setPrepareStatusText] = useState("");
+
+  const { items, isProcessing, stopRequested } = useDownloadQueue();
+  const stats = useMemo(() => getQueueStats(items), [items]);
 
   // Load saved download folder path on component mount
   useEffect(() => {
@@ -144,110 +195,117 @@ export function Downloader() {
     refetchInterval: 500,
   });
 
-  async function downloadTracks(trackIds: string[], quality: QualityEnum) {
-    const tracks = [];
-    const chunkSize = 50;
+  const currentTrackMeta = getTrackMetaQuery.data;
+  const hasCurrentTrack = getTrackMetaQuery.isSuccess && Boolean(currentTrackMeta?.id);
+  const canAddCurrentTrack = hasCurrentTrack && !isPreparing;
 
-    for (var i = 0; i < trackIds.length; i += chunkSize) {
-      setDownloadStatusText(`Получение информации о треках ${((i / trackIds.length) * 100).toFixed(2)}%`);
-      setDownloadProgress((i / trackIds.length) * 100);
-      if (downloadCancelledRef.current) return;
+  function enqueueTracks(tracks: any[], quality: QualityEnum) {
+    return downloadQueue.enqueue(
+      tracks
+        .filter((track) => track && track.id != null)
+        .map((track) => ({
+          trackId: String(track.id),
+          trackMeta: track,
+          quality,
+          folderPath: downloadFolderPath || "",
+        })),
+    );
+  }
 
-      const chunk = trackIds.slice(i, i + chunkSize);
+  function handleAddCurrentTrack() {
+    if (!currentTrackMeta?.id) {
+      toast.error("Нет активного трека", {
+        description: "Включите трек в плеере и попробуйте снова",
+      });
+      return;
+    }
 
-      var newTracks = await getTracksInfo(chunk, true);
+    if (!isTrackAvailable(currentTrackMeta)) {
+      toast.error("Трек недоступен", {
+        description: formatTrackLabel(currentTrackMeta),
+      });
+      return;
+    }
 
-      console.log("[Downloader] get tracks info", chunk, newTracks);
+    const result = enqueueTracks([currentTrackMeta], downloadQuality);
+    if (result.added === 0) {
+      toast.warning("Трек уже в очереди", {
+        description: formatTrackLabel(currentTrackMeta),
+      });
+      return;
+    }
+
+    toast.success("Трек добавлен в очередь", {
+      description: formatTrackLabel(currentTrackMeta),
+    });
+  }
+
+  async function prepareAndEnqueueTracks(trackIds: string[], quality: QualityEnum) {
+    if (trackIds.length === 0) {
+      toast.warning("Список треков пуст");
+      return;
+    }
+
+    const tracks: any[] = [];
+
+    for (let i = 0; i < trackIds.length; i += TRACK_INFO_CHUNK_SIZE) {
+      setPrepareStatusText(`Получение информации о треках ${Math.round((i / trackIds.length) * 100)}%`);
+      setPrepareProgress((i / trackIds.length) * 100);
+
+      const chunk = trackIds.slice(i, i + TRACK_INFO_CHUNK_SIZE);
+      const newTracks = await getTracksInfo(chunk, true);
 
       if (newTracks.isErr()) {
-        console.error("[Downloader] get tracks info", newTracks.error);
-        return toast.error(
-          `Произошла ошибка при получении информации о треках (${i * chunkSize} / ${trackIds.length})`,
-          {
-            description: newTracks.error,
-          },
-        );
+        toast.error(`Произошла ошибка при получении информации о треках (${i} / ${trackIds.length})`, {
+          description: newTracks.error,
+        });
+        return;
       }
 
       tracks.push(...newTracks.value);
 
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      if (i + TRACK_INFO_CHUNK_SIZE < trackIds.length) {
+        await delay(300);
+      }
     }
 
-    console.log("[Downloader] tracks info", tracks);
+    setPrepareStatusText("Добавление треков в очередь");
+    setPrepareProgress(100);
 
-    const downloadedTracks = [];
-
-    for (var i = 0; i < tracks.length; i++) {
-      setDownloadStatusText(`Скачивание треков ${i + 1} / ${tracks.length}`);
-      setDownloadProgress((i / tracks.length) * 100);
-      if (downloadCancelledRef.current) return;
-
-      const trackTitle = `${tracks[i]!.artists.map((a: any) => a.name).join(", ")} - ${tracks[i]!.title}`;
-
-      if (tracks[i]!.available === false) {
-        console.log("[Downloader] Track is not available", tracks[i]);
-        toast.warning("Трек недоступен", {
-          description: trackTitle,
-        });
-        continue;
-      }
-
-      const downloadInfo = await getTrackUrl(tracks[i]!.id, quality);
-
-      if (downloadInfo.isErr()) {
-        console.log("[Downloader] DownloadUrl not available", tracks[i]);
-        toast.error("Не удалось получить ссылку для загрузки трека", {
-          description: trackTitle,
-        });
-        continue;
-      }
-
-      Sentry.metrics.count("tracks_downloaded", 1);
-
-      console.log("[Downloader] got track download url", tracks[i], downloadInfo.value);
-
-      const downloadResult = await window.yandexMusicMod.downloadTrack(
-        downloadInfo.value,
-        tracks[i],
-        downloadFolderPath || "",
-      );
-
-      if (downloadResult.error) {
-        console.error("[Downloader] error while downloading track", downloadResult.error);
-        toast.error("Не удалось скачать трек", {
-          description: downloadResult.error,
-        });
-        continue;
-      }
-
-      console.log("[Downloader] downloadResult", downloadResult);
-
-      downloadedTracks.push(tracks[i]!);
-
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    }
-  }
-
-  async function downloadButtonClick() {
-    if (isDownloading) {
-      downloadCancelledRef.current = true;
-      setIsDownloading(false);
-      setDownloadStatusText("");
-      setDownloadProgress(0);
+    const result = enqueueTracks(tracks, quality);
+    if (result.added === 0) {
+      toast.warning("В очереди уже есть все эти треки");
       return;
     }
 
-    downloadCancelledRef.current = false;
-    setIsDownloading(true);
+    toast.success("Треки добавлены в очередь", {
+      description:
+        result.skipped > 0
+          ? `Добавлено: ${result.added}, уже в очереди: ${result.skipped}`
+          : `Добавлено: ${result.added}`,
+    });
+  }
 
-    switch (downloadType) {
-      case pageTypeEnum.OTHER:
-        await downloadTracks([getTrackMetaQuery.data.id], downloadQuality);
-        break;
+  async function downloadButtonClick() {
+    if (isPreparing) return;
 
-      case pageTypeEnum.ALBUM:
-        if (collectionId) {
+    if (downloadType === pageTypeEnum.OTHER) {
+      handleAddCurrentTrack();
+      return;
+    }
+
+    if (!collectionId) {
+      toast.error("Не удалось определить страницу для загрузки");
+      return;
+    }
+
+    setIsPreparing(true);
+    setPrepareProgress(0);
+    setPrepareStatusText("Получение информации о треках");
+
+    try {
+      switch (downloadType) {
+        case pageTypeEnum.ALBUM: {
           const trackIds = await getAlbumTracks(collectionId);
           if (trackIds.isErr()) {
             toast.error("Произошла ошибка", {
@@ -255,12 +313,11 @@ export function Downloader() {
             });
             return;
           }
-          await downloadTracks(trackIds.value, downloadQuality);
+          await prepareAndEnqueueTracks(trackIds.value, downloadQuality);
+          break;
         }
-        break;
 
-      case pageTypeEnum.ARTIST:
-        if (collectionId) {
+        case pageTypeEnum.ARTIST: {
           const trackIds = await getArtistTracks(collectionId);
           if (trackIds.isErr()) {
             toast.error("Произошла ошибка", {
@@ -268,12 +325,11 @@ export function Downloader() {
             });
             return;
           }
-          await downloadTracks(trackIds.value, downloadQuality);
+          await prepareAndEnqueueTracks(trackIds.value, downloadQuality);
+          break;
         }
-        break;
 
-      case pageTypeEnum.PLAYLIST:
-        if (collectionId) {
+        case pageTypeEnum.PLAYLIST: {
           const trackIds = await getPlaylistTracks(collectionId);
           if (trackIds.isErr()) {
             toast.error("Произошла ошибка", {
@@ -281,27 +337,173 @@ export function Downloader() {
             });
             return;
           }
-          await downloadTracks(trackIds.value, downloadQuality);
+          await prepareAndEnqueueTracks(trackIds.value, downloadQuality);
+          break;
         }
-        break;
 
-      default:
-        toast.error("Неизвестный тип загрузки");
-        break;
+        default:
+          toast.error("Неизвестный тип загрузки");
+          break;
+      }
+    } finally {
+      setIsPreparing(false);
+      setPrepareProgress(0);
+      setPrepareStatusText("");
     }
-
-    setIsDownloading(false);
   }
+
+  const isDownloadDisabled = isPreparing || (downloadType === pageTypeEnum.OTHER ? !hasCurrentTrack : !collectionId);
+
+  const queueStatusText = isProcessing
+    ? stopRequested
+      ? "Останавливается после текущего трека…"
+      : stats.downloading > 0
+        ? "Идёт загрузка"
+        : "Подготовка к загрузке"
+    : stats.queued > 0
+      ? "Загрузка остановлена"
+      : stats.error > 0
+        ? "Завершено с ошибками"
+        : "Все загрузки готовы";
 
   return (
     <ExpandableCard title="Скачать треки" icon={<Download className="h-4 w-4" />} opened={true}>
       <div className="flex flex-col gap-5 pt-2 px-3">
-        <If condition={isDownloading}>
+        {isPreparing && (
           <div className="flex flex-col gap-3">
-            <span className="text-sm text-foreground text-center">{downloadStatusText}</span>
-            <Progress value={downloadProgress} />
+            <span className="text-sm text-foreground text-center">{prepareStatusText}</span>
+            <Progress value={prepareProgress} />
           </div>
-        </If>
+        )}
+
+        {stats.total > 0 && (
+          <div className="flex flex-col gap-3 rounded-lg border border-border/60 p-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <span className="text-sm font-medium text-foreground">Очередь загрузок</span>
+                <span className="text-xs text-muted-foreground break-words">{queueStatusText}</span>
+              </div>
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                {stats.finished} / {stats.total}
+              </span>
+            </div>
+
+            <Progress value={stats.percent} />
+
+            {(isProcessing || stats.queued > 0 || stats.done > 0 || stats.error > 0) && (
+              <div className="flex flex-wrap gap-2">
+                {isProcessing && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => downloadQueue.requestStop()}
+                    disabled={stopRequested}
+                    title="Текущий трек докачается, остальные останутся в очереди"
+                  >
+                    {stopRequested ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <Square className="h-4 w-4" />}
+                    {stopRequested ? "Останавливается…" : "Остановить"}
+                  </Button>
+                )}
+
+                {!isProcessing && stats.queued > 0 && (
+                  <Button variant="outline" size="sm" onClick={() => downloadQueue.resume()}>
+                    <Play className="h-4 w-4" />
+                    Продолжить
+                  </Button>
+                )}
+
+                {stats.done > 0 && (
+                  <Button variant="outline" size="sm" onClick={() => downloadQueue.clearCompleted()}>
+                    <Trash2 className="h-4 w-4" />
+                    Очистить готовые
+                  </Button>
+                )}
+
+                {stats.error > 0 && (
+                  <Button variant="outline" size="sm" onClick={() => downloadQueue.clearFailed()}>
+                    <X className="h-4 w-4" />
+                    Убрать ошибки
+                  </Button>
+                )}
+              </div>
+            )}
+
+            <div className="flex max-h-72 flex-col gap-1.5 overflow-y-auto pr-0.5">
+              {items.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-start gap-2.5 rounded-md border border-border/50 bg-background/40 px-2.5 py-2"
+                >
+                  <span className="mt-0.5 shrink-0">
+                    <QueueStatusIcon status={item.status} />
+                  </span>
+
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-sm font-medium text-foreground" title={item.title}>
+                      {item.title}
+                    </div>
+                    <div className="truncate text-xs text-muted-foreground" title={item.artists}>
+                      {item.artists}
+                    </div>
+                    <div
+                      className={cn(
+                        "mt-0.5 text-xs",
+                        item.status === "error"
+                          ? "line-clamp-2 break-words text-destructive"
+                          : item.status === "downloading"
+                            ? "text-foreground"
+                            : "text-muted-foreground",
+                      )}
+                      title={item.status === "error" ? item.error : undefined}
+                    >
+                      {getItemStatusText(item.status, item.error)}
+                    </div>
+                  </div>
+
+                  {item.status !== "downloading" && (
+                    <div className="flex shrink-0 items-center gap-1">
+                      {item.status === "error" && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="size-7"
+                              onClick={() => downloadQueue.retryItem(item.id)}
+                              aria-label="Повторить"
+                            >
+                              <RotateCcw className="h-4 w-4" />
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            <p>Повторить</p>
+                          </TooltipContent>
+                        </Tooltip>
+                      )}
+
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="size-7"
+                            onClick={() => downloadQueue.removeItem(item.id)}
+                            aria-label="Удалить из очереди"
+                          >
+                            <X className="h-4 w-4" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          <p>Удалить из очереди</p>
+                        </TooltipContent>
+                      </Tooltip>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="flex gap-4 items-center justify-center">
           <span className="text-sm text-foreground">Скачать</span>
@@ -312,15 +514,15 @@ export function Downloader() {
             <SelectContent>
               <SelectItem value={pageTypeEnum.OTHER.toString()}>Текущий трек</SelectItem>
 
-              <If condition={pageType === pageTypeEnum.ALBUM}>
+              {pageType === pageTypeEnum.ALBUM && (
                 <SelectItem value={pageTypeEnum.ALBUM.toString()}>Весь альбом</SelectItem>
-              </If>
-              <If condition={pageType === pageTypeEnum.PLAYLIST}>
+              )}
+              {pageType === pageTypeEnum.PLAYLIST && (
                 <SelectItem value={pageTypeEnum.PLAYLIST.toString()}>Весь плейлист</SelectItem>
-              </If>
-              <If condition={pageType === pageTypeEnum.ARTIST}>
+              )}
+              {pageType === pageTypeEnum.ARTIST && (
                 <SelectItem value={pageTypeEnum.ARTIST.toString()}>Все треки артиста</SelectItem>
-              </If>
+              )}
             </SelectContent>
           </Select>
         </div>
@@ -350,13 +552,13 @@ export function Downloader() {
             placeholder="Выберите папку для загрузки"
           />
           <Tooltip>
-            <TooltipTrigger>
+            <TooltipTrigger asChild>
               <Button
                 variant="outline"
                 size="sm"
                 className="p-2 h-9 w-9"
                 onClick={handleSelectFolder}
-                disabled={isDownloading}
+                disabled={isPreparing}
               >
                 <Folder className="h-4 w-4" />
               </Button>
@@ -367,7 +569,7 @@ export function Downloader() {
           </Tooltip>
 
           <Tooltip>
-            <TooltipTrigger>
+            <TooltipTrigger asChild>
               <Button
                 variant="outline"
                 size="sm"
@@ -384,14 +586,25 @@ export function Downloader() {
           </Tooltip>
         </div>
 
-        <Button
-          variant="default"
-          className="w-auto"
-          disabled={(!getTrackMetaQuery.isSuccess || !getTrackMetaQuery.data.id) && pageType === pageTypeEnum.OTHER}
-          onClick={downloadButtonClick}
-        >
-          {isDownloading ? "Стоп" : "Скачать"}
-        </Button>
+        <div className="flex flex-col gap-2">
+          <Button variant="default" className="w-full" disabled={isDownloadDisabled} onClick={downloadButtonClick}>
+            {isPreparing ? (
+              <>
+                <LoaderCircle className="h-4 w-4 animate-spin" />
+                Подготовка…
+              </>
+            ) : (
+              "Скачать"
+            )}
+          </Button>
+
+          {downloadType !== pageTypeEnum.OTHER && (
+            <Button variant="outline" className="w-full" disabled={!canAddCurrentTrack} onClick={handleAddCurrentTrack}>
+              <Plus className="h-4 w-4" />
+              Добавить текущий трек
+            </Button>
+          )}
+        </div>
 
         <Alert variant="default" className="cursor-default">
           <Info />

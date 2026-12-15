@@ -3,6 +3,7 @@ import type { BackgroundFit, BackgroundSettings } from "./settings";
 import { getBackgroundImage } from "./storage";
 import { ensureVisualsLoaded, getVisualsSettings } from "../live-visuals/settings";
 import type { LiveVisualsSettings } from "../live-visuals/settings";
+import { initPerformanceMode, PERFORMANCE_LITE_CLASS } from "../performance/mode";
 
 const STYLE_ID = "yandex-music-mod-background-style";
 // Перерисовка приложения идёт пачками узлов: чиним слои один раз после паузы,
@@ -74,6 +75,10 @@ const AURORA_CSS = `
   html.mod-window-blurred [data-test-id="PLAYERBAR_DESKTOP"] {
     animation-play-state: paused !important;
   }
+
+  html.${PERFORMANCE_LITE_CLASS} [data-test-id="PLAYERBAR_DESKTOP"] {
+    animation: none !important;
+  }
 `;
 
 const KENBURNS_CSS = `
@@ -90,6 +95,11 @@ const KENBURNS_CSS = `
 
   html.mod-window-blurred [id^="yandex-music-mod-background-cover"] {
     animation-play-state: paused !important;
+  }
+
+  html.${PERFORMANCE_LITE_CLASS} [id^="yandex-music-mod-background-cover"] {
+    animation: none !important;
+    will-change: auto !important;
   }
 `;
 
@@ -344,6 +354,8 @@ export function refreshBackground(): Promise<void> {
 export function initBackgrounds(): void {
   if (initialized) return;
   initialized = true;
+
+  initPerformanceMode();
 
   const start = () => void refreshBackground();
 

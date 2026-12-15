@@ -1,20 +1,59 @@
 import customStyles from "./custom-themes.css?inline";
+import { buildCustomThemeEffectsCss } from "./effects-css";
+import {
+  CUSTOM_THEME_KEYS,
+  CUSTOM_THEME_LIMITS,
+  DEFAULT_CUSTOM_THEME_ACCENT,
+  normalizeAccentColor,
+  normalizeThemeNumber,
+} from "./settings";
 
 const stylesheetName = "yandex-music-mod-custom-themes-style";
 
 let disableVibeAnimationTimer = setInterval(() => {}, 1000 * 60 * 60);
 
 let customThemeEnabled = false;
-let customThemeAccent = "#4A9EFF";
+let customThemeAccent = DEFAULT_CUSTOM_THEME_ACCENT;
+let updateThemeRequestId = 0;
 
 async function updateTheme() {
-  const enabled = (await window.yandexMusicMod.getStorageValue("custom-themes/enabled")) === true ? true : false;
-  const accent = await window.yandexMusicMod.getStorageValue("custom-themes/accent");
-  const playerColorsReplaceEnabled =
-    (await window.yandexMusicMod.getStorageValue("custom-themes/playerColorsReplace")) === false ? false : true;
-  const disableVibeAnimation = await window.yandexMusicMod.getStorageValue("custom-themes/disableVibeAnimation");
-  const disableExplicitMark = await window.yandexMusicMod.getStorageValue("custom-themes/disableExplicitMark");
-  const hiddenMenuItems = (await window.yandexMusicMod.getStorageValue("custom-themes/hideMenuItems")) || [];
+  const requestId = ++updateThemeRequestId;
+
+  const [
+    enabledValue,
+    accentValue,
+    playerColorsReplaceValue,
+    disableVibeAnimation,
+    disableExplicitMark,
+    hiddenMenuItemsValue,
+    opacityValue,
+    blurValue,
+    roundingValue,
+  ] = await Promise.all([
+    window.yandexMusicMod.getStorageValue(CUSTOM_THEME_KEYS.enabled),
+    window.yandexMusicMod.getStorageValue(CUSTOM_THEME_KEYS.accent),
+    window.yandexMusicMod.getStorageValue(CUSTOM_THEME_KEYS.playerColorsReplace),
+    window.yandexMusicMod.getStorageValue(CUSTOM_THEME_KEYS.disableVibeAnimation),
+    window.yandexMusicMod.getStorageValue(CUSTOM_THEME_KEYS.disableExplicitMark),
+    window.yandexMusicMod.getStorageValue(CUSTOM_THEME_KEYS.hideMenuItems),
+    window.yandexMusicMod.getStorageValue(CUSTOM_THEME_KEYS.opacity),
+    window.yandexMusicMod.getStorageValue(CUSTOM_THEME_KEYS.blur),
+    window.yandexMusicMod.getStorageValue(CUSTOM_THEME_KEYS.rounding),
+  ]);
+
+  // Several settings can be written at once (applying a preset). Only the latest
+  // read may touch the stylesheet, otherwise stale values can win the race.
+  if (requestId !== updateThemeRequestId) return;
+
+  const enabled = enabledValue === true;
+  const accent = normalizeAccentColor(accentValue) ?? DEFAULT_CUSTOM_THEME_ACCENT;
+  const playerColorsReplaceEnabled = playerColorsReplaceValue === false ? false : true;
+  const opacity = normalizeThemeNumber(opacityValue, CUSTOM_THEME_LIMITS.opacity);
+  const blur = normalizeThemeNumber(blurValue, CUSTOM_THEME_LIMITS.blur);
+  const rounding = normalizeThemeNumber(roundingValue, CUSTOM_THEME_LIMITS.rounding);
+  const hiddenMenuItems = Array.isArray(hiddenMenuItemsValue)
+    ? hiddenMenuItemsValue.filter((item): item is string => typeof item === "string")
+    : [];
 
   console.log("[custom-themes]", {
     enabled,
@@ -23,6 +62,9 @@ async function updateTheme() {
     disableVibeAnimation,
     disableExplicitMark,
     hiddenMenuItems,
+    opacity,
+    blur,
+    rounding,
   });
 
   customThemeEnabled = enabled;
@@ -30,7 +72,7 @@ async function updateTheme() {
 
   document.getElementById(stylesheetName)?.remove();
 
-  if (enabled && accent) {
+  if (enabled) {
     const styleSheet = document.createElement("style");
     styleSheet.id = stylesheetName;
     styleSheet.innerHTML = customStyles;
@@ -66,6 +108,13 @@ async function updateTheme() {
         }
       `;
     }
+
+    styleSheet.innerHTML += buildCustomThemeEffectsCss({
+      opacity,
+      blur,
+      rounding,
+      playerColorsReplaceEnabled,
+    });
 
     clearInterval(disableVibeAnimationTimer);
 
