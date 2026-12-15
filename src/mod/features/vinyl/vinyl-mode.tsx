@@ -201,8 +201,13 @@ function detectPaused(): boolean | null {
 function syncPausedState(): void {
   if (!enabled) return;
 
+  const html = document.documentElement;
+  // Яндекс или наши же модули могут перезаписать className у <html>,
+  // поэтому возвращаем ON_CLASS на каждом тике, а не только при старте.
+  html.classList.add(ON_CLASS);
+
   const paused = detectPaused() ?? true;
-  document.documentElement.classList.toggle(PAUSED_CLASS, paused);
+  html.classList.toggle(PAUSED_CLASS, paused);
 }
 
 function applyEnabledState(): void {

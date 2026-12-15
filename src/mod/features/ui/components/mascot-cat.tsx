@@ -1,8 +1,8 @@
-import catSpin from "@ui/assets/cat/cat-spin.png";
+import catSpin from "@ui/assets/cat/cat-spin.png?inline";
 
 // 24 кадра по 64px, собранные из 3D-модели Sculta.
 // При открытии меню компонент монтируется заново, поэтому анимация стартует с первого кадра.
-const FRAME_SIZE = 64;
+const FRAME_SIZE = 56;
 const FRAMES = 24;
 const DURATION = "2.4s";
 

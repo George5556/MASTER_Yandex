@@ -328,13 +328,13 @@ export default function App() {
             }}
           ></div>
 
-          <div className="bg-secondary/20 m-3 mb-0 flex justify-between rounded-md border px-4 py-2 shadow-sm">
-            <div className="flex items-center gap-3">
+          <div className="bg-secondary/20 m-3 mb-0 flex justify-between gap-2 rounded-md border px-3 py-2 shadow-sm">
+            <div className="flex min-w-0 items-center gap-2">
               <MascotCat />
-              <div className="flex flex-col leading-tight">
-                <div className="flex items-baseline gap-1.5">
-                  <span className="text-foreground text-base font-semibold">Yandex Music Mod</span>
-                  <span className="text-muted-foreground text-xs font-semibold">
+              <div className="flex min-w-0 flex-col leading-tight">
+                <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+                  <span className="text-foreground text-sm font-semibold">Yandex Music Mod</span>
+                  <span className="text-muted-foreground text-[10px] font-semibold">
                     v{import.meta.env.VITE_MOD_VERSION}
                   </span>
                 </div>
@@ -342,15 +342,16 @@ export default function App() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1">
               <Tooltip>
                 <TooltipTrigger>
                   <Button
                     variant="outline"
                     size="icon"
+                    className="h-8 w-8"
                     onClick={() => window.open(DISCORD_INVITE_URL, "_blank", "noreferrer")}
                   >
-                    <FaDiscord className="text-blue-500 h-[1.3rem]! w-[1.3rem]!" fill="currentColor" />
+                    <FaDiscord className="text-blue-500 h-[1.15rem]! w-[1.15rem]!" fill="currentColor" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
@@ -363,9 +364,10 @@ export default function App() {
                   <Button
                     variant="outline"
                     size="icon"
+                    className="h-8 w-8"
                     onClick={() => window.open(GITHUB_REPO_URL, "_blank", "noreferrer")}
                   >
-                    <FaGithub className="text-foreground h-[1.3rem]! w-[1.3rem]!" fill="currentColor" />
+                    <FaGithub className="text-foreground h-[1.15rem]! w-[1.15rem]!" fill="currentColor" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
