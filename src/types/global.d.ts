@@ -7,6 +7,15 @@ declare global {
       downloadTrack: (downloadInfo: any, trackMeta: any, customDownloadPath?: string) => any;
       selectDownloadFolder: () => Promise<{ success: boolean; path: string | null }>;
       openFolder: (folderPath: string) => Promise<{ success: boolean; error?: string }>;
+      importBackgroundFromUrl: (url: string) => Promise<{
+        ok: boolean;
+        name?: string;
+        mimeType?: string;
+        dataUrl?: string;
+        sourceUrl?: string;
+        bytes?: number;
+        error?: string;
+      }>;
       axios: (config: string) => Promise<{
         success: boolean;
         data?: any;

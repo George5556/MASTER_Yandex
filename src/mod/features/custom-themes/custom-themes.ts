@@ -204,6 +204,7 @@ function updateVibeBackgroundColor() {
   }
 
   function getCssVarNormalizedRgb<T extends string | number>(varName: T): { r: number; g: number; b: number } | null {
+    if (!document.body) return null;
     const el = document.createElement("div");
     el.style.display = "none";
     el.style.color = `var(${varName})`;

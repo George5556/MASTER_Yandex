@@ -296,6 +296,289 @@ electron.ipcMain.handle("yandexMusicMod.axios", async (_ev, config) => {
   };
 });
 
+  // window API - импорт фона по ссылке (YouTube, страницы с og:image, прямые картинки)
+  const BACKGROUND_IMPORT_MAX_BYTES = 25 * 1024 * 1024;
+  const BACKGROUND_IMPORT_TIMEOUT_MS = 20000;
+  const BACKGROUND_IMPORT_USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0 Safari/537.36";
+
+  function isPrivateBackgroundHost(hostname) {
+    const host = String(hostname || "")
+      .toLowerCase()
+      .replace(/^\[|\]$/g, "");
+    if (!host) return true;
+    if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return true;
+    if (host === "::1" || host === "0:0:0:0:0:0:0:1") return true;
+    if (/^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host)) return true;
+    if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(host)) return true;
+    if (/^(fc|fd|fe80:)/.test(host)) return true;
+    return false;
+  }
+
+  function parseBackgroundLink(raw) {
+    try {
+      let value = String(raw || "").trim();
+      if (!/^[a-z][a-z0-9+.-]*:/i.test(value)) value = "https://" + value;
+      const parsed = new URL(value);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+      if (isPrivateBackgroundHost(parsed.hostname)) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  function getYouTubeVideoId(parsed) {
+    const host = parsed.hostname.toLowerCase();
+    const rawId =
+      host === "youtu.be"
+        ? parsed.pathname.split("/").filter(Boolean)[0]
+        : /(^|\.)youtube\.com$/.test(host)
+          ? parsed.pathname === "/watch"
+            ? parsed.searchParams.get("v")
+            : (parsed.pathname.match(/^\/(?:shorts|embed|live|v)\/([^/?#]+)/) || [])[1]
+          : null;
+    return rawId && /^[A-Za-z0-9_-]{6,20}$/.test(rawId) ? rawId : null;
+  }
+
+  function decodeBackgroundHtml(value) {
+    return String(value || "")
+      .replace(/&amp;/gi, "&")
+      .replace(/&quot;/gi, '"')
+      .replace(/&#0*39;|&apos;/gi, "'")
+      .replace(/&lt;/gi, "<")
+      .replace(/&gt;/gi, ">")
+      .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+        try {
+          return String.fromCodePoint(parseInt(hex, 16));
+        } catch {
+          return "";
+        }
+      })
+      .replace(/&#(\d+);/g, (_m, num) => {
+        try {
+          return String.fromCodePoint(Number(num));
+        } catch {
+          return "";
+        }
+      });
+  }
+
+  function getHtmlAttr(tag, name) {
+    const match = tag.match(new RegExp("\\b" + name + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))", "i"));
+    return match ? decodeBackgroundHtml(match[1] ?? match[2] ?? match[3] ?? "") : "";
+  }
+
+  function extractBackgroundImageCandidates(html, pageUrl) {
+    const candidates = [];
+    const metaTags = html.match(/<meta\b[^>]*>/gi) || [];
+    for (const tag of metaTags) {
+      const key = (getHtmlAttr(tag, "property") || getHtmlAttr(tag, "name") || getHtmlAttr(tag, "itemprop")).toLowerCase();
+      if (
+        key === "og:image" ||
+        key === "og:image:url" ||
+        key === "og:image:secure_url" ||
+        key === "twitter:image" ||
+        key === "twitter:image:src" ||
+        key === "image"
+      ) {
+        const content = getHtmlAttr(tag, "content").trim();
+        if (content) candidates.push(content);
+      }
+    }
+    const linkTags = html.match(/<link\b[^>]*>/gi) || [];
+    for (const tag of linkTags) {
+      const rel = getHtmlAttr(tag, "rel").toLowerCase();
+      if (rel.includes("image_src")) {
+        const href = getHtmlAttr(tag, "href").trim();
+        if (href) candidates.push(href);
+      }
+    }
+    const resolved = [];
+    for (const candidate of candidates) {
+      if (!candidate || candidate.startsWith("data:")) continue;
+      try {
+        const absolute = new URL(candidate, pageUrl).toString();
+        const parsed = parseBackgroundLink(absolute);
+        if (parsed && !resolved.includes(parsed.toString())) resolved.push(parsed.toString());
+      } catch {
+        // пропускаем некорректную ссылку
+      }
+    }
+    return resolved;
+  }
+
+  function extractBackgroundPageTitle(html) {
+    const match = html.match(/<title[^>]*>([\s\S]{0,300}?)<\/title>/i);
+    if (!match) return "";
+    return decodeBackgroundHtml(match[1].replace(/<[^>]+>/g, " "))
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 70);
+  }
+
+  function detectBackgroundImageMime(buffer, contentType, url) {
+    const header = String(contentType || "").split(";")[0].trim().toLowerCase();
+    if (header.startsWith("image/") && header !== "image/*") return header;
+
+    if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "image/jpeg";
+    if (buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return "image/png";
+    if (buffer.length >= 6 && buffer.subarray(0, 4).toString("ascii") === "GIF8") return "image/gif";
+    if (
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString("ascii") === "RIFF" &&
+      buffer.subarray(8, 12).toString("ascii") === "WEBP"
+    ) {
+      return "image/webp";
+    }
+    if (buffer.length >= 12 && buffer.subarray(4, 8).toString("ascii") === "ftyp") return "image/avif";
+    if (/^\s*(<\?xml[\s\S]*?)?<svg[\s>]/i.test(buffer.subarray(0, 1024).toString("utf8"))) {
+      return "image/svg+xml";
+    }
+
+    try {
+      const ext = (new URL(url).pathname.split(".").pop() || "").toLowerCase();
+      const byExt = {
+        jpg: "image/jpeg",
+        jpeg: "image/jpeg",
+        png: "image/png",
+        webp: "image/webp",
+        gif: "image/gif",
+        svg: "image/svg+xml",
+        avif: "image/avif",
+        bmp: "image/bmp",
+      };
+      return byExt[ext] || null;
+    } catch {
+      return null;
+    }
+  }
+
+  async function fetchBackgroundResource(url, accept) {
+    const response = await axios.get(url, {
+      responseType: "arraybuffer",
+      timeout: BACKGROUND_IMPORT_TIMEOUT_MS,
+      maxContentLength: BACKGROUND_IMPORT_MAX_BYTES,
+      maxBodyLength: BACKGROUND_IMPORT_MAX_BYTES,
+      maxRedirects: 5,
+      validateStatus: () => true,
+      headers: {
+        "User-Agent": BACKGROUND_IMPORT_USER_AGENT,
+        Accept: accept || "*/*",
+        "Accept-Language": "ru-RU,ru;q=0.9,en;q=0.8",
+      },
+    });
+
+    const buffer = Buffer.from(response.data);
+    if (buffer.length > BACKGROUND_IMPORT_MAX_BYTES) throw new Error("Файл больше 25 МБ");
+    return {
+      status: response.status,
+      contentType: String(response.headers["content-type"] || ""),
+      buffer,
+    };
+  }
+
+  async function importBackgroundFromUrlInner(parsed, depth) {
+    if (depth > 2) return { ok: false, error: "Слишком много перенаправлений на картинку" };
+
+    const videoId = getYouTubeVideoId(parsed);
+    if (videoId) {
+      for (const file of ["maxresdefault.jpg", "hqdefault.jpg", "mqdefault.jpg"]) {
+        const thumbUrl = `https://i.ytimg.com/vi/${encodeURIComponent(videoId)}/${file}`;
+        try {
+          const res = await fetchBackgroundResource(thumbUrl, "image/*");
+          if (res.status >= 200 && res.status < 300 && res.buffer.length > 100) {
+            const mime = detectBackgroundImageMime(res.buffer, res.contentType, thumbUrl) || "image/jpeg";
+            return {
+              ok: true,
+              name: `YouTube — ${videoId}`,
+              mimeType: mime,
+              dataUrl: `data:${mime};base64,${res.buffer.toString("base64")}`,
+              sourceUrl: thumbUrl,
+              bytes: res.buffer.length,
+            };
+          }
+        } catch {
+          // пробуем следующее качество обложки
+        }
+      }
+      return { ok: false, error: "Не удалось получить обложку видео YouTube" };
+    }
+
+    const res = await fetchBackgroundResource(parsed.toString(), "image/*,text/html;q=0.9,*/*;q=0.8");
+    if (res.status < 200 || res.status >= 300) {
+      return { ok: false, error: `Сайт ответил кодом ${res.status}` };
+    }
+
+    const contentType = res.contentType.toLowerCase();
+    const looksLikeHtml =
+      contentType.includes("text/html") ||
+      contentType.includes("application/xhtml") ||
+      /^\s*(<!doctype html|<html[\s>])/i.test(res.buffer.subarray(0, 512).toString("utf8"));
+
+    if (looksLikeHtml) {
+      const html = res.buffer.toString("utf8");
+      const title = extractBackgroundPageTitle(html);
+      const candidates = extractBackgroundImageCandidates(html, parsed.toString());
+      if (candidates.length === 0) {
+        return { ok: false, error: "На странице не нашлось картинки-превью" };
+      }
+
+      let lastError = "Не удалось скачать картинку со страницы";
+      for (const candidate of candidates.slice(0, 3)) {
+        try {
+          const nested = await importBackgroundFromUrlInner(new URL(candidate), depth + 1);
+          if (nested.ok) {
+            if (title) nested.name = title;
+            return nested;
+          }
+          lastError = nested.error || lastError;
+        } catch (error) {
+          lastError = error && error.message ? error.message : lastError;
+        }
+      }
+      return { ok: false, error: lastError };
+    }
+
+    const mime = detectBackgroundImageMime(res.buffer, res.contentType, parsed.toString());
+    if (!mime) {
+      return { ok: false, error: "По ссылке не изображение и не страница с превью" };
+    }
+
+    let name = "Фон по ссылке";
+    try {
+      const base = decodeURIComponent(parsed.pathname.split("/").filter(Boolean).pop() || "");
+      if (base) name = base.slice(0, 70);
+    } catch {
+      // оставляем имя по умолчанию
+    }
+
+    return {
+      ok: true,
+      name,
+      mimeType: mime,
+      dataUrl: `data:${mime};base64,${res.buffer.toString("base64")}`,
+      sourceUrl: parsed.toString(),
+      bytes: res.buffer.length,
+    };
+  }
+
+  electron.ipcMain.handle("yandexMusicMod.importBackgroundFromUrl", async (_ev, rawUrl) => {
+    try {
+      const parsed = parseBackgroundLink(rawUrl);
+      if (!parsed) return { ok: false, error: "Нужна корректная http(s)-ссылка" };
+      const result = await importBackgroundFromUrlInner(parsed, 0);
+      return result;
+    } catch (error) {
+      const message = error && error.message ? String(error.message) : "Не удалось загрузить фон";
+      if (/maxContentLength|maxBodyLength|too large/i.test(message)) {
+        return { ok: false, error: "Файл больше 25 МБ" };
+      }
+      return { ok: false, error: message };
+    }
+  });
+
+
 // Функция для расшифровки зашифрованного трека
 async function decryptYandexAudio(encryptedData, secretKey) {
   const hexToUint8Array = (hexString) => new Uint8Array(hexString.match(/.{1,2}/g).map((byte) => parseInt(byte, 16)));

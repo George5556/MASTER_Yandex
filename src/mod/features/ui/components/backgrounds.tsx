@@ -20,7 +20,7 @@ import { Input } from "@ui/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui/components/ui/select";
 import { toast } from "sonner";
 
-import { Image as ImageIcon, Info, KeyRound, Sparkles, Trash2, Upload } from "lucide-react";
+import { Image as ImageIcon, Info, KeyRound, Link2, Loader2, Sparkles, Trash2, Upload } from "lucide-react";
 
 import { SEASON_KEYS, SEASON_LABELS, type SeasonMode } from "~/mod/features/seasons/secret";
 import { THEME_KEYS, THEME_LABELS, resolveSecret, type ThemeId } from "~/mod/features/themes/secret-codes";
@@ -91,6 +91,8 @@ export function Backgrounds() {
   const [preview, setPreview] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [urlValue, setUrlValue] = useState("");
+  const [isImporting, setIsImporting] = useState(false);
 
   const [aurora, setAurora] = useState(true);
   const [auroraIntensity, setAuroraIntensity] = useState<number>(LIVE_VISUALS_LIMITS.auroraIntensity.fallback);
@@ -260,6 +262,68 @@ export function Backgrounds() {
       toast.error("Не удалось установить фон");
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleImportUrl = async () => {
+    const raw = urlValue.trim();
+    if (!raw) {
+      toast.error("Вставьте ссылку на YouTube, страницу с видео или картинку");
+      return;
+    }
+
+    setIsImporting(true);
+
+    try {
+      const result = await window.yandexMusicMod.importBackgroundFromUrl(raw);
+      if (!result?.ok || !result.dataUrl) {
+        throw new Error(result?.error || "Не удалось загрузить фон по ссылке");
+      }
+
+      if (!result.mimeType?.startsWith("image/")) {
+        throw new Error("По ссылке не изображение");
+      }
+
+      let dataUrl = result.dataUrl;
+      const approxBytes = Math.round((dataUrl.length * 3) / 4);
+      if (approxBytes > KEEP_ORIGINAL_BYTES && result.mimeType !== "image/svg+xml" && result.mimeType !== "image/gif") {
+        try {
+          const image = await loadImage(dataUrl);
+          const scale = Math.min(1, MAX_DIMENSION / Math.max(image.naturalWidth, image.naturalHeight));
+          if (scale < 1) {
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.round(image.naturalWidth * scale);
+            canvas.height = Math.round(image.naturalHeight * scale);
+            const context = canvas.getContext("2d");
+            if (context) {
+              context.drawImage(image, 0, 0, canvas.width, canvas.height);
+              dataUrl = canvas.toDataURL("image/jpeg", 0.9);
+            }
+          }
+        } catch (error) {
+          console.warn("[Backgrounds] Failed to downscale imported image:", error);
+        }
+      }
+
+      const name = result.name?.trim() || "Фон по ссылке";
+      const saved = await saveBackgroundImage({ name, mimeType: result.mimeType, dataUrl });
+      if (!saved) throw new Error("Failed to save background");
+
+      setPreview(dataUrl);
+      setFileName(name);
+      setUrlValue("");
+      setEnabled(true);
+      persist(BACKGROUND_SETTINGS_KEYS.enabled, true);
+      await refreshBackground();
+
+      toast.success("Фон установлен", { description: name });
+    } catch (error) {
+      console.error("[Backgrounds] Failed to import background by URL:", error);
+      toast.error("Не удалось загрузить фон", {
+        description: error instanceof Error ? error.message : undefined,
+      });
+    } finally {
+      setIsImporting(false);
     }
   };
 
@@ -434,6 +498,37 @@ export function Backgrounds() {
               Удалить фон
             </Button>
           )}
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="background-url" className="text-sm">
+            Или ссылка на YouTube, страницу с видео или картинку
+          </Label>
+          <div className="flex gap-2">
+            <Input
+              id="background-url"
+              value={urlValue}
+              onChange={(event) => setUrlValue(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !isImporting) void handleImportUrl();
+              }}
+              placeholder="https://youtube.com/watch?v=... или https://.../image.jpg"
+              className="flex-1"
+              disabled={isImporting}
+            />
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void handleImportUrl()}
+              disabled={isImporting || !urlValue.trim()}
+            >
+              {isImporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
+              Загрузить
+            </Button>
+          </div>
+          <span className="text-muted-foreground text-xs">
+            Для YouTube берётся обложка видео в максимальном качестве. Для других сайтов — превью страницы или прямая ссылка на картинку.
+          </span>
         </div>
 
         <If condition={enabled}>

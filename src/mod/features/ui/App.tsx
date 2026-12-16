@@ -61,6 +61,15 @@ export default function App() {
   const [isSheetOpen, setIsSheetOpen] = useState(IS_DEV);
   const [devtoolsEnabled, setDevtoolsEnabled] = useState(false);
 
+  useEffect(() => {
+    const sidebar = document.getElementById("yandex-music-mod-sidebar");
+    if (sidebar) sidebar.dataset.modReady = "1";
+
+    return () => {
+      sidebar?.removeAttribute("data-mod-ready");
+    };
+  }, []);
+
   const appMetaQuery = useQuery({
     queryKey: ["appMeta"],
     queryFn: async () => {

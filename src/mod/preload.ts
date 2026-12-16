@@ -14,6 +14,7 @@ electron.contextBridge.exposeInMainWorld("yandexMusicMod", {
   selectDownloadFolder: () => electron.ipcRenderer.invoke("yandexMusicMod.selectDownloadFolder"),
   openFolder: (folderPath: string) => electron.ipcRenderer.invoke("yandexMusicMod.openFolder", folderPath),
   axios: (config: any) => electron.ipcRenderer.invoke("yandexMusicMod.axios", config),
+  importBackgroundFromUrl: (url: string) => electron.ipcRenderer.invoke("yandexMusicMod.importBackgroundFromUrl", url),
 });
 
 // Register Ctrl+Shift+I to open DevTools
