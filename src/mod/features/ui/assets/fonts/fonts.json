@@ -6,7 +6,7 @@
   {
     "name": "Minecraft",
     "family": "Minecraft",
-    "extraStylesheet": "*:not(.UserID-Avatar-Image):not(img[class*=\"ArtistCard_image__\"]) { border-radius: 0!important; font-size-adjust: 0.55;!important; }"
+    "extraStylesheet": "*:where(:not(.UserID-Account *):not(img[class*=\"ArtistCard_image__\"])) { border-radius: 0!important; font-size-adjust: 0.55;!important; } .UserID-Account, .UserID-Account * { border-radius: 100%!important; }"
   },
   {
     "name": "Terraria",

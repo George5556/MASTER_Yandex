@@ -392,6 +392,13 @@ export async function processBuild(build: AppBuild) {
         ${fs.readFileSync(modMainScript, "utf8")}
       })();`;
 
+  // ErrorBooster в главном процессе при заблокированной сети засыпает лог
+  // тысячами ошибок и создаёт лишнюю нагрузку. Отключаем транспорт.
+  indexJsContents = indexJsContents.replace(
+    "logger$1.transports.errorBooster = getErrorBoosterTransport();",
+    "// yandexMusicMod: ErrorBooster transport disabled\n  // logger$1.transports.errorBooster = getErrorBoosterTransport();",
+  );
+
   logProgress(`🛠️  Copy discordRPC script to index.js`);
 
   indexJsContents = indexJsContents.replaceAll(

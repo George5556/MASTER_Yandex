@@ -5,6 +5,19 @@ const process = require("process");
 const sanitize = require("sanitize-filename");
 const axios = require("axios");
 
+// При запуске из скрипта/терминала stdout или stderr могут быть уже закрыты.
+// Без обработчика EPIPE превращается в uncaughtException, и electron-log
+// зацикливает запись ошибок, забивая лог и нагружая процессор.
+const ignoreBrokenPipeError = (error) => {
+  if (error && error.code === "EPIPE") return;
+};
+if (process.stdout && typeof process.stdout.on === "function") {
+  process.stdout.on("error", ignoreBrokenPipeError);
+}
+if (process.stderr && typeof process.stderr.on === "function") {
+  process.stderr.on("error", ignoreBrokenPipeError);
+}
+
 // ffmpeg-static (либа которая бандлит бинарники ffmpeg)
 const pathToFfmpeg = require("ffmpeg-static").replaceAll("app.asar", "app.asar.unpacked");
 const { exec } = require("child_process");
