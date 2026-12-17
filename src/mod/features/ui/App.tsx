@@ -28,6 +28,7 @@ import { ThemeLayer } from "@ui/components/theme-layer";
 import { EasterEggs } from "@ui/components/easter-eggs";
 import { MascotCat } from "@ui/components/mascot-cat";
 import { ThemeEditor } from "@ui/components/theme-editor";
+import { VinylToggle } from "@ui/components/vinyl-toggle";
 import { CinemaMode, toggleCinemaMode } from "~/mod/features/cinema";
 import { VinylMode, toggleVinylEnabled } from "~/mod/features/vinyl";
 import { CommandPalette, type CommandAction } from "~/mod/features/command-palette";
@@ -410,6 +411,7 @@ export default function App() {
                 </div>
               )}
 
+            <VinylToggle />
             <Downloader />
             <DiscordRPC />
             <AutoLiker />
