@@ -50,7 +50,6 @@ import boostyBg from "@ui/assets/boosty-bg.png?inline";
 import { FaDiscord, FaGithub } from "react-icons/fa";
 import { SiBoosty } from "react-icons/si";
 import { RxUpdate } from "react-icons/rx";
-import { Disc3 } from "lucide-react";
 
 const IS_DEV = false;
 const DISCORD_INVITE_URL = "https://discord.gg/4nK7nk2sY8";
@@ -233,16 +232,6 @@ export default function App() {
 
     return [
       {
-        id: "atelier",
-        title: "Vinyl Atelier 6.0",
-        hint: "Открыть новую оболочку мода (F8)",
-        keywords: ["atelier", "6.0", "дизайн", "оболочка", "vinyl"],
-        run: () => {
-          setIsSheetOpen(false);
-          window.dispatchEvent(new Event("mod:open-atelier"));
-        },
-      },
-      {
         id: "cinema",
         title: "Кино-режим",
         hint: "Скрыть интерфейс, оставить фон и текст (F10 / Esc)",
@@ -397,19 +386,6 @@ export default function App() {
             </div>
           </div>
 
-          <Button
-            variant="outline"
-            size="sm"
-            className="mx-4 mt-2 justify-center gap-2"
-            onClick={() => {
-              setIsSheetOpen(false);
-              window.dispatchEvent(new Event("mod:open-atelier"));
-            }}
-          >
-            <Disc3 className="h-4 w-4" />
-            Открыть Vinyl Atelier 6.0
-          </Button>
-
           <ScrollArea
             className="flex h-full flex-col p-1 pt-0 overflow-hidden overflow-x-auto overflow-y-auto rounded-md"
             viewportClassName="gap-2"
@@ -419,7 +395,6 @@ export default function App() {
 
             {appMetaQuery.isSuccess &&
               appMetaQuery.data &&
-              !String(import.meta.env.VITE_MOD_VERSION).includes("-") &&
               appMetaQuery.data.modStable !== import.meta.env.VITE_MOD_VERSION && (
                 <div
                   className="m-4 py-4 px-5 flex flex-row justify-center items-center gap-3 bg-secondary border-border rounded-xl hover:scale-105 transition-all cursor-pointer"

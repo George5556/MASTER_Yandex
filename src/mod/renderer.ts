@@ -1,4 +1,3 @@
-import { bootstrapCore } from "~/mod/core";
 import { initFetchInterceptor } from "~/mod/features/utils";
 import { initLyrics } from "./features/lyrics";
 import { initBackgroundSettings, initBackgrounds } from "./features/backgrounds";
@@ -19,29 +18,21 @@ window.addEventListener("blur", syncWindowFocusClass);
 document.addEventListener("visibilitychange", syncWindowFocusClass);
 syncWindowFocusClass();
 
-// Новое ядро Mod 6: реестр функций, настройки, команды и диагностика.
-// Запускается до тяжёлых эффектов, чтобы безопасный режим успел примениться.
-const core = bootstrapCore();
-
 // Инициализация мода utils для перехвата запросов к yandex api
-core.features.run("fetch-interceptor", initFetchInterceptor);
+initFetchInterceptor();
 
 // Инициализация текстов песен (LRCLib + свои тексты)
-core.features.run("lyrics", initLyrics);
+initLyrics();
 
 // Настройки живых эффектов нужны раньше фонов: от них зависит прозрачность панелей
-core.features.run("live-visuals", initVisualSettings);
+initVisualSettings();
 
 // Инициализация пользовательских фонов интерфейса
-core.features.run("backgrounds", initBackgroundSettings);
-if (core.isSafeMode()) {
-  core.features.mark("backgrounds", "lite");
-  core.features.mark("live-visuals", "lite");
-} else {
-  core.features.run("backgrounds", initBackgrounds);
-  // Живой фон из обложки, свечение плеера и текст на фоне
-  core.features.run("live-visuals", initLiveVisuals);
-}
+initBackgroundSettings();
+initBackgrounds();
+
+// Живой фон из обложки, свечение плеера и текст на фоне
+initLiveVisuals();
 
 // Инициализация мода на разблокировку плюса
 import "./features/plus-unlocker";
