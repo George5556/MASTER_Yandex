@@ -4,6 +4,7 @@ import * as Sentry from "@sentry/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import "./index.css";
 import App from "./App.tsx";
+import { AtelierShell } from "~/mod/features/atelier/AtelierShell";
 
 Sentry.init({
   dsn: import.meta.env.VITE_PUBLIC_SENTRY_DSN!,
@@ -75,6 +76,7 @@ function mountModUi() {
     <StrictMode>
       <QueryClientProvider client={queryClient}>
         <App />
+        <AtelierShell />
       </QueryClientProvider>
     </StrictMode>,
   );
