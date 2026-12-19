@@ -1,6 +1,7 @@
 import { ensureSettingsLoaded, getSettings } from "./settings";
 import type { BackgroundFit, BackgroundSettings } from "./settings";
-import { getBackgroundImage } from "./storage";
+import { getBackgroundImage, type StoredBackground } from "./storage";
+import { isBackgroundPresetId, mountBackgroundPreset } from "./presets";
 import { ensureVisualsLoaded, getVisualsSettings } from "../live-visuals/settings";
 import type { LiveVisualsSettings } from "../live-visuals/settings";
 import { initPerformanceMode, PERFORMANCE_LITE_CLASS } from "../performance/mode";
@@ -10,6 +11,7 @@ const STYLE_ID = "yandex-music-mod-background-style";
 // а не на каждую мутацию DOM.
 const RESTORE_DEBOUNCE_MS = 250;
 const IMAGE_LAYER_ID = "yandex-music-mod-background";
+const MEDIA_LAYER_ID = "yandex-music-mod-background-media";
 const DIM_LAYER_ID = "yandex-music-mod-background-dim";
 const COVER_LAYER_IDS = ["yandex-music-mod-background-cover-a", "yandex-music-mod-background-cover-b"] as const;
 
@@ -107,6 +109,9 @@ let applyPromise: Promise<void> | null = null;
 let applyAgain = false;
 let initialized = false;
 let imageLayerElement: HTMLDivElement | null = null;
+let mediaLayerElement: HTMLDivElement | null = null;
+let mediaKey = "";
+let mediaDispose: (() => void) | null = null;
 let dimLayerElement: HTMLDivElement | null = null;
 const coverLayerElements: Array<HTMLDivElement | null> = [null, null];
 let activeCoverSlot = 0;
@@ -137,6 +142,165 @@ function ensureImageLayer(): HTMLDivElement {
   }
 
   return imageLayerElement;
+}
+
+function ensureMediaLayer(): HTMLDivElement {
+  if (!mediaLayerElement) {
+    mediaLayerElement = createLayer(MEDIA_LAYER_ID, IMAGE_LAYER_Z);
+    mediaLayerElement.style.overflow = "hidden";
+    mediaLayerElement.style.backgroundColor = "#050509";
+    mediaLayerElement.style.transformOrigin = "center center";
+  }
+
+  if (!mediaLayerElement.isConnected) {
+    ensureImageLayer().after(mediaLayerElement);
+  }
+
+  return mediaLayerElement;
+}
+
+function clearMediaLayer(): void {
+  if (mediaDispose) {
+    try {
+      mediaDispose();
+    } catch (error) {
+      console.warn("[Backgrounds] Failed to dispose media background:", error);
+    }
+    mediaDispose = null;
+  }
+
+  mediaKey = "";
+
+  if (!mediaLayerElement) return;
+
+  for (const node of Array.from(mediaLayerElement.children)) {
+    if (node instanceof HTMLVideoElement) {
+      try {
+        node.pause();
+        node.removeAttribute("src");
+        node.load();
+      } catch {
+        // видео уже могло быть выгружено
+      }
+    }
+  }
+
+  mediaLayerElement.replaceChildren();
+  mediaLayerElement.style.display = "none";
+}
+
+function buildYouTubeEmbedUrl(videoId: string): string {
+  const params = new URLSearchParams({
+    autoplay: "1",
+    mute: "1",
+    loop: "1",
+    playlist: videoId,
+    controls: "0",
+    modestbranding: "1",
+    rel: "0",
+    iv_load_policy: "3",
+    playsinline: "1",
+    disablekb: "1",
+    fs: "0",
+  });
+  return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
+}
+
+/**
+ * Рисует анимированный фон: YouTube-видео в iframe, прямое MP4/WebM-видео
+ * или встроенный canvas-пресет из библиотеки. Возвращает true, если слой активен.
+ */
+function paintMedia(source: StoredBackground, settings: BackgroundSettings): boolean {
+  const kind = source.kind;
+  const layer = ensureMediaLayer();
+  const sourceKey =
+    kind === "youtube"
+      ? `youtube:${source.videoId ?? ""}`
+      : kind === "video"
+        ? `video:${source.url ?? ""}`
+        : kind === "preset"
+          ? `preset:${source.presetId ?? ""}`
+          : "";
+
+  if (!sourceKey) return false;
+
+  if (mediaKey !== sourceKey) {
+    clearMediaLayer();
+    const targetLayer = ensureMediaLayer();
+
+    if (kind === "youtube") {
+      const videoId = (source.videoId ?? "").trim();
+      if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) return false;
+
+      const iframe = document.createElement("iframe");
+      iframe.title = "Видеофон YouTube";
+      iframe.src = buildYouTubeEmbedUrl(videoId);
+      iframe.allow = "autoplay; encrypted-media; picture-in-picture";
+      iframe.referrerPolicy = "strict-origin-when-cross-origin";
+      iframe.tabIndex = -1;
+      iframe.setAttribute("aria-hidden", "true");
+      iframe.style.position = "absolute";
+      iframe.style.top = "50%";
+      iframe.style.left = "50%";
+      iframe.style.width = "max(100vw, 177.78vh)";
+      iframe.style.height = "max(100vh, 56.25vw)";
+      iframe.style.border = "0";
+      iframe.style.pointerEvents = "none";
+      iframe.style.transform = "translate(-50%, -50%)";
+      targetLayer.appendChild(iframe);
+    } else if (kind === "video") {
+      const url = (source.url ?? "").trim();
+      if (!/^https?:\/\//i.test(url)) return false;
+
+      const video = document.createElement("video");
+      video.src = url;
+      video.autoplay = true;
+      video.muted = true;
+      video.defaultMuted = true;
+      video.loop = true;
+      video.playsInline = true;
+      video.preload = "auto";
+      video.tabIndex = -1;
+      video.setAttribute("aria-hidden", "true");
+      video.setAttribute("muted", "");
+      video.style.position = "absolute";
+      video.style.inset = "0";
+      video.style.width = "100%";
+      video.style.height = "100%";
+      video.style.objectFit = "cover";
+      video.style.pointerEvents = "none";
+      video.addEventListener("error", () => {
+        console.warn("[Backgrounds] Failed to load video background:", url);
+      });
+      targetLayer.appendChild(video);
+      if (!document.hidden && document.hasFocus()) {
+        void video.play().catch(() => {});
+      }
+    } else if (kind === "preset") {
+      const presetId = source.presetId ?? "";
+      if (!isBackgroundPresetId(presetId)) return false;
+
+      const canvas = document.createElement("canvas");
+      canvas.setAttribute("aria-hidden", "true");
+      canvas.style.position = "absolute";
+      canvas.style.inset = "0";
+      canvas.style.width = "100%";
+      canvas.style.height = "100%";
+      canvas.style.display = "block";
+      canvas.style.pointerEvents = "none";
+      targetLayer.appendChild(canvas);
+      mediaDispose = mountBackgroundPreset(canvas, presetId);
+    } else {
+      return false;
+    }
+
+    mediaKey = sourceKey;
+  }
+
+  layer.style.display = "block";
+  layer.style.filter = settings.blur > 0 ? `blur(${settings.blur}px)` : "none";
+  layer.style.transform = settings.blur > 0 ? `scale(${1 + settings.blur / 200})` : "none";
+  return true;
 }
 
 function ensureCoverLayer(index: 0 | 1): HTMLDivElement {
@@ -296,22 +460,37 @@ async function applyNow(): Promise<void> {
   const settings = getSettings();
   const visuals = getVisualsSettings();
   const image = settings.enabled ? await getBackgroundImage() : null;
-  const customUrl = image?.dataUrl ?? null;
+  const kind = image ? (image.kind ?? (image.dataUrl ? "image" : undefined)) : undefined;
   const coverUrl = visuals.livingCover ? livingCoverUrl : null;
-  const backdrop = Boolean(customUrl || coverUrl || visuals.wallpaper);
+  const customImageUrl = kind === "image" ? (image?.dataUrl ?? null) : null;
+  const customMedia = kind === "youtube" || kind === "video" || kind === "preset" ? image : null;
+  let mediaActive = false;
 
   await paintCover(coverUrl);
 
   if (coverUrl) {
+    clearMediaLayer();
     ensureImageLayer().style.display = "none";
-  } else if (customUrl) {
-    paintImage(settings, customUrl);
-  } else if (backdrop) {
-    paintFallbackBackdrop();
   } else {
-    ensureImageLayer().style.display = "none";
+    if (customMedia) {
+      mediaActive = paintMedia(customMedia, settings);
+    }
+
+    if (!mediaActive) {
+      clearMediaLayer();
+      if (customImageUrl) {
+        paintImage(settings, customImageUrl);
+      } else if (visuals.wallpaper) {
+        paintFallbackBackdrop();
+      } else {
+        ensureImageLayer().style.display = "none";
+      }
+    } else {
+      ensureImageLayer().style.display = "none";
+    }
   }
 
+  const backdrop = Boolean(coverUrl || mediaActive || customImageUrl || visuals.wallpaper);
   const dimLayer = ensureDimLayer();
   if (backdrop) {
     dimLayer.style.display = "block";
@@ -369,11 +548,32 @@ export function initBackgrounds(): void {
     if (key.startsWith("backgrounds/") || key.startsWith("visuals/")) void refreshBackground();
   });
 
+  // Видеофон на паузе, когда окно не в фокусе или скрыто — как остальные эффекты мода.
+  const syncMediaPlayback = () => {
+    if (!mediaLayerElement) return;
+    const shouldPlay = !document.hidden && document.hasFocus();
+    mediaLayerElement.querySelectorAll<HTMLVideoElement>("video").forEach((video) => {
+      try {
+        if (shouldPlay) void video.play().catch(() => {});
+        else video.pause();
+      } catch {
+        // видео могло быть уже выгружено
+      }
+    });
+  };
+  window.addEventListener("focus", syncMediaPlayback);
+  window.addEventListener("blur", syncMediaPlayback);
+  document.addEventListener("visibilitychange", syncMediaPlayback);
+
   // Приложение пересобирает <body> и удаляет слои фона — возвращаем их на место.
   let restoreTimer: number | null = null;
 
   const needsRestore = (): boolean => {
     if (imageLayerElement && imageLayerElement.style.display !== "none" && !imageLayerElement.isConnected) {
+      return true;
+    }
+
+    if (mediaLayerElement && mediaLayerElement.style.display !== "none" && !mediaLayerElement.isConnected) {
       return true;
     }
 
@@ -391,6 +591,10 @@ export function initBackgrounds(): void {
 
     if (imageLayerElement && imageLayerElement.style.display !== "none" && !imageLayerElement.isConnected) {
       ensureImageLayer();
+    }
+
+    if (mediaLayerElement && mediaLayerElement.style.display !== "none" && !mediaLayerElement.isConnected) {
+      ensureMediaLayer();
     }
 
     if (dimLayerElement && dimLayerElement.style.display !== "none" && !dimLayerElement.isConnected) {

@@ -1,8 +1,15 @@
+export type BackgroundKind = "image" | "youtube" | "video" | "preset";
+
 export interface StoredBackground {
   id: "current";
+  /** У старых записей поле отсутствует — считаем их обычной картинкой. */
+  kind?: BackgroundKind;
   name: string;
   mimeType: string;
-  dataUrl: string;
+  dataUrl?: string;
+  videoId?: string;
+  url?: string;
+  presetId?: string;
   updatedAt: number;
 }
 

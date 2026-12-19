@@ -2,7 +2,19 @@ import { useEffect, useRef, useState, type ChangeEvent } from "react";
 
 import { BACKGROUND_LIMITS, BACKGROUND_SETTINGS_KEYS, type BackgroundFit } from "~/mod/features/backgrounds/settings";
 import { refreshBackground } from "~/mod/features/backgrounds/backgrounds";
-import { deleteBackgroundImage, getBackgroundImage, saveBackgroundImage } from "~/mod/features/backgrounds/storage";
+import {
+  deleteBackgroundImage,
+  getBackgroundImage,
+  saveBackgroundImage,
+  type BackgroundKind,
+} from "~/mod/features/backgrounds/storage";
+import {
+  BACKGROUND_PRESETS,
+  getBackgroundPreset,
+  isBackgroundPresetId,
+  mountBackgroundPreset,
+  type BackgroundPresetId,
+} from "~/mod/features/backgrounds/presets";
 import {
   LIVE_VISUALS_KEYS,
   LIVE_VISUALS_LIMITS,
@@ -20,7 +32,7 @@ import { Input } from "@ui/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui/components/ui/select";
 import { toast } from "sonner";
 
-import { Image as ImageIcon, Info, KeyRound, Link2, Loader2, Sparkles, Trash2, Upload } from "lucide-react";
+import { Film, Image as ImageIcon, Info, KeyRound, Link2, Loader2, Sparkles, Trash2, Upload } from "lucide-react";
 
 import { SEASON_KEYS, SEASON_LABELS, type SeasonMode } from "~/mod/features/seasons/secret";
 import { THEME_KEYS, THEME_LABELS, resolveSecret, type ThemeId } from "~/mod/features/themes/secret-codes";
@@ -35,6 +47,89 @@ const FIT_OPTIONS: Array<{ value: BackgroundFit; label: string }> = [
   { value: "stretch", label: "Растянуть" },
   { value: "tile", label: "Плитка" },
 ];
+
+function normalizeLink(raw: string): URL | null {
+  try {
+    let value = raw.trim();
+    if (!value) return null;
+    if (!/^[a-z][a-z0-9+.-]*:/i.test(value)) value = "https://" + value;
+    return new URL(value);
+  } catch {
+    return null;
+  }
+}
+
+function parseYouTubeVideoId(raw: string): string | null {
+  const parsed = normalizeLink(raw);
+  if (!parsed) return null;
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  let id: string | null = null;
+
+  if (host === "youtu.be") {
+    id = parsed.pathname.split("/").filter(Boolean)[0] ?? null;
+  } else if (/(^|\.)youtube\.com$/.test(host) || /(^|\.)youtube-nocookie\.com$/.test(host)) {
+    if (parsed.pathname === "/watch") {
+      id = parsed.searchParams.get("v");
+    } else {
+      const match = parsed.pathname.match(/^\/(?:shorts|embed|live|v)\/([^/?#]+)/);
+      id = match?.[1] ?? null;
+    }
+  }
+
+  return id && /^[A-Za-z0-9_-]{6,20}$/.test(id) ? id : null;
+}
+
+function isYouTubeHost(raw: string): boolean {
+  const parsed = normalizeLink(raw);
+  if (!parsed) return false;
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+  return host === "youtu.be" || /(^|\.)youtube\.com$/.test(host) || /(^|\.)youtube-nocookie\.com$/.test(host);
+}
+
+function isDirectVideoUrl(raw: string): boolean {
+  const parsed = normalizeLink(raw);
+  if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return false;
+  return /\.(mp4|webm|ogv|ogg|m4v|mov)$/i.test(parsed.pathname);
+}
+
+function getUrlFileName(raw: string, fallback: string): string {
+  try {
+    const parsed = normalizeLink(raw);
+    const base = decodeURIComponent(parsed?.pathname.split("/").filter(Boolean).pop() ?? "");
+    return base ? base.slice(0, 70) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function buildPreviewYouTubeUrl(videoId: string): string {
+  const params = new URLSearchParams({
+    autoplay: "1",
+    mute: "1",
+    loop: "1",
+    playlist: videoId,
+    controls: "0",
+    modestbranding: "1",
+    rel: "0",
+    iv_load_policy: "3",
+    playsinline: "1",
+    disablekb: "1",
+    fs: "0",
+  });
+  return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
+}
+
+function PresetPreviewCanvas({ presetId }: { presetId: BackgroundPresetId }) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    return mountBackgroundPreset(canvas, presetId);
+  }, [presetId]);
+
+  return <canvas ref={canvasRef} className="block h-36 w-full" aria-hidden="true" />;
+}
 
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -90,9 +185,15 @@ export function Backgrounds() {
   const [fit, setFit] = useState<BackgroundFit>("cover");
   const [preview, setPreview] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [bgKind, setBgKind] = useState<BackgroundKind | null>(null);
+  const [videoId, setVideoId] = useState<string | null>(null);
+  const [videoUrl, setVideoUrl] = useState<string | null>(null);
+  const [presetId, setPresetId] = useState<BackgroundPresetId | null>(null);
+  const [applyingPreset, setApplyingPreset] = useState<BackgroundPresetId | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [urlValue, setUrlValue] = useState("");
   const [isImporting, setIsImporting] = useState(false);
+  const hasBackground = bgKind !== null;
 
   const [aurora, setAurora] = useState(true);
   const [auroraIntensity, setAuroraIntensity] = useState<number>(LIVE_VISUALS_LIMITS.auroraIntensity.fallback);
@@ -176,7 +277,14 @@ export function Backgrounds() {
       }
       if (typeof savedThemeActive === "string") setActiveTheme(savedThemeActive);
 
-      setPreview(image?.dataUrl ?? null);
+      const kind: BackgroundKind | null = image
+        ? (image.kind ?? (image.dataUrl ? "image" : null))
+        : null;
+      setBgKind(kind);
+      setPreview(kind === "image" ? (image?.dataUrl ?? null) : null);
+      setVideoId(kind === "youtube" ? (image?.videoId ?? null) : null);
+      setVideoUrl(kind === "video" ? (image?.url ?? null) : null);
+      setPresetId(kind === "preset" && isBackgroundPresetId(image?.presetId) ? image.presetId : null);
       setFileName(image?.name ?? null);
     })();
   }, []);
@@ -216,10 +324,18 @@ export function Backgrounds() {
     toast.success(`Тема «${THEME_LABELS[theme]}» открыта`);
   };
 
+  const resetBackgroundState = () => {
+    setPreview(null);
+    setVideoId(null);
+    setVideoUrl(null);
+    setPresetId(null);
+    setBgKind(null);
+    setFileName(null);
+  };
+
   const handleToggle = (value: boolean) => {
-    if (value && !preview) {
-      toast.error("Сначала выберите изображение для фона");
-      fileInputRef.current?.click();
+    if (value && !hasBackground) {
+      toast.error("Сначала выберите фон, видеофон или анимированную тему");
       return;
     }
 
@@ -246,11 +362,15 @@ export function Backgrounds() {
 
     try {
       const dataUrl = await prepareImage(file);
-      const saved = await saveBackgroundImage({ name: file.name, mimeType: file.type, dataUrl });
+      const saved = await saveBackgroundImage({ kind: "image", name: file.name, mimeType: file.type, dataUrl });
 
       if (!saved) throw new Error("Failed to save background");
 
       setPreview(dataUrl);
+      setVideoId(null);
+      setVideoUrl(null);
+      setPresetId(null);
+      setBgKind("image");
       setFileName(file.name);
       setEnabled(true);
       persist(BACKGROUND_SETTINGS_KEYS.enabled, true);
@@ -275,6 +395,62 @@ export function Backgrounds() {
     setIsImporting(true);
 
     try {
+      const youTubeId = parseYouTubeVideoId(raw);
+      if (youTubeId) {
+        const name = `YouTube — ${youTubeId}`;
+        const saved = await saveBackgroundImage({
+          kind: "youtube",
+          name,
+          mimeType: "video/youtube",
+          videoId: youTubeId,
+          url: raw,
+        });
+        if (!saved) throw new Error("Failed to save background");
+
+        setBgKind("youtube");
+        setPreview(null);
+        setVideoId(youTubeId);
+        setVideoUrl(null);
+        setPresetId(null);
+        setFileName(name);
+        setUrlValue("");
+        setEnabled(true);
+        persist(BACKGROUND_SETTINGS_KEYS.enabled, true);
+        await refreshBackground();
+
+        toast.success("Видеофон YouTube установлен", { description: "Зацикленное видео без звука" });
+        return;
+      }
+
+      if (isYouTubeHost(raw)) {
+        throw new Error("Не удалось распознать видео YouTube — нужна ссылка на конкретное видео");
+      }
+
+      if (isDirectVideoUrl(raw)) {
+        const name = getUrlFileName(raw, "Видеофон по ссылке");
+        const saved = await saveBackgroundImage({
+          kind: "video",
+          name,
+          mimeType: "video/mp4",
+          url: raw,
+        });
+        if (!saved) throw new Error("Failed to save background");
+
+        setBgKind("video");
+        setPreview(null);
+        setVideoId(null);
+        setVideoUrl(raw);
+        setPresetId(null);
+        setFileName(name);
+        setUrlValue("");
+        setEnabled(true);
+        persist(BACKGROUND_SETTINGS_KEYS.enabled, true);
+        await refreshBackground();
+
+        toast.success("Видеофон установлен", { description: "Видео зациклено и работает без звука" });
+        return;
+      }
+
       const result = await window.yandexMusicMod.importBackgroundFromUrl(raw);
       if (!result?.ok || !result.dataUrl) {
         throw new Error(result?.error || "Не удалось загрузить фон по ссылке");
@@ -306,10 +482,14 @@ export function Backgrounds() {
       }
 
       const name = result.name?.trim() || "Фон по ссылке";
-      const saved = await saveBackgroundImage({ name, mimeType: result.mimeType, dataUrl });
+      const saved = await saveBackgroundImage({ kind: "image", name, mimeType: result.mimeType, dataUrl });
       if (!saved) throw new Error("Failed to save background");
 
+      setBgKind("image");
       setPreview(dataUrl);
+      setVideoId(null);
+      setVideoUrl(null);
+      setPresetId(null);
       setFileName(name);
       setUrlValue("");
       setEnabled(true);
@@ -327,11 +507,45 @@ export function Backgrounds() {
     }
   };
 
+  const handleApplyPreset = async (id: BackgroundPresetId) => {
+    const preset = getBackgroundPreset(id);
+    if (!preset) return;
+
+    setApplyingPreset(id);
+
+    try {
+      const name = `Анимированный фон «${preset.name}»`;
+      const saved = await saveBackgroundImage({
+        kind: "preset",
+        name,
+        mimeType: "application/x-mod-preset",
+        presetId: id,
+      });
+      if (!saved) throw new Error("Failed to save background");
+
+      setBgKind("preset");
+      setPreview(null);
+      setVideoId(null);
+      setVideoUrl(null);
+      setPresetId(id);
+      setFileName(name);
+      setEnabled(true);
+      persist(BACKGROUND_SETTINGS_KEYS.enabled, true);
+      await refreshBackground();
+
+      toast.success("Анимированный фон установлен", { description: preset.name });
+    } catch (error) {
+      console.error("[Backgrounds] Failed to apply preset:", error);
+      toast.error("Не удалось установить анимированный фон");
+    } finally {
+      setApplyingPreset(null);
+    }
+  };
+
   const handleDelete = async () => {
     try {
       await deleteBackgroundImage();
-      setPreview(null);
-      setFileName(null);
+      resetBackgroundState();
       setEnabled(false);
       persist(BACKGROUND_SETTINGS_KEYS.enabled, false);
       await refreshBackground();
@@ -349,7 +563,8 @@ export function Backgrounds() {
         <Alert variant="default" className="cursor-default">
           <Info />
           <div className="text-sm text-muted-foreground">
-            Своё изображение на фоне приложения. Файл хранится локально на этом компьютере и никуда не отправляется.
+            Своё изображение, зацикленное видео с YouTube или готовая анимированная тема на фоне приложения. Настройки
+            хранятся локально на этом компьютере.
           </div>
         </Alert>
 
@@ -468,12 +683,52 @@ export function Backgrounds() {
           </Label>
         </div>
 
-        {preview && (
+        {bgKind && (
           <div className="flex flex-col gap-2">
-            <div
-              className="h-36 w-full rounded-md border bg-cover bg-center"
-              style={{ backgroundImage: `url("${preview}")` }}
-            />
+            {bgKind === "youtube" && videoId && (
+              <div className="relative h-36 w-full overflow-hidden rounded-md border bg-black">
+                <iframe
+                  title="Предпросмотр видеофона YouTube"
+                  src={buildPreviewYouTubeUrl(videoId)}
+                  tabIndex={-1}
+                  aria-hidden="true"
+                  allow="autoplay; encrypted-media"
+                  style={{
+                    position: "absolute",
+                    top: "50%",
+                    left: "50%",
+                    width: "max(100%, 640px)",
+                    height: "max(100%, 360px)",
+                    border: 0,
+                    pointerEvents: "none",
+                    transform: "translate(-50%, -50%)",
+                  }}
+                />
+              </div>
+            )}
+            {bgKind === "video" && videoUrl && (
+              <div className="relative h-36 w-full overflow-hidden rounded-md border bg-black">
+                <video
+                  src={videoUrl}
+                  autoPlay
+                  muted
+                  loop
+                  playsInline
+                  className="absolute inset-0 h-full w-full object-cover"
+                />
+              </div>
+            )}
+            {bgKind === "preset" && presetId && (
+              <div className="overflow-hidden rounded-md border">
+                <PresetPreviewCanvas presetId={presetId} />
+              </div>
+            )}
+            {bgKind === "image" && preview && (
+              <div
+                className="h-36 w-full rounded-md border bg-cover bg-center"
+                style={{ backgroundImage: `url("${preview}")` }}
+              />
+            )}
             {fileName && <span className="text-muted-foreground truncate text-xs">{fileName}</span>}
           </div>
         )}
@@ -489,10 +744,10 @@ export function Backgrounds() {
 
           <Button variant="default" size="sm" onClick={() => fileInputRef.current?.click()} disabled={isSaving}>
             <Upload className="h-4 w-4" />
-            {preview ? "Заменить изображение" : "Выбрать изображение"}
+            {hasBackground ? "Заменить изображение" : "Выбрать изображение"}
           </Button>
 
-          {preview && (
+          {hasBackground && (
             <Button variant="outline" size="sm" onClick={() => void handleDelete()} disabled={isSaving}>
               <Trash2 className="h-4 w-4" />
               Удалить фон
@@ -502,7 +757,7 @@ export function Backgrounds() {
 
         <div className="flex flex-col gap-2">
           <Label htmlFor="background-url" className="text-sm">
-            Или ссылка на YouTube, страницу с видео или картинку
+            Видеофон YouTube, MP4/WebM или картинка по ссылке
           </Label>
           <div className="flex gap-2">
             <Input
@@ -512,7 +767,7 @@ export function Backgrounds() {
               onKeyDown={(event) => {
                 if (event.key === "Enter" && !isImporting) void handleImportUrl();
               }}
-              placeholder="https://youtube.com/watch?v=... или https://.../image.jpg"
+              placeholder="https://youtube.com/watch?v=... или https://.../video.mp4"
               className="flex-1"
               disabled={isImporting}
             />
@@ -527,8 +782,50 @@ export function Backgrounds() {
             </Button>
           </div>
           <span className="text-muted-foreground text-xs">
-            Для YouTube берётся обложка видео в максимальном качестве. Для других сайтов — превью страницы или прямая ссылка на картинку.
+            YouTube вставится как зацикленное видео без звука. Прямые ссылки .mp4/.webm/.ogv — как видеофон. Обычные
+            сайты и картинки — как превью страницы или изображение.
           </span>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <Film className="h-4 w-4" />
+            Библиотека анимированных фонов
+          </div>
+          <span className="text-muted-foreground text-xs">
+            Готовые живые фоны — нажми на карточку, чтобы поставить её на фон приложения. Анимация работает без звука и
+            останавливается, когда окно не в фокусе.
+          </span>
+          <div className="grid grid-cols-2 gap-2">
+            {BACKGROUND_PRESETS.map((preset) => {
+              const active = bgKind === "preset" && presetId === preset.id;
+              const busy = applyingPreset === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => void handleApplyPreset(preset.id)}
+                  disabled={applyingPreset !== null}
+                  aria-pressed={active}
+                  className={`group overflow-hidden rounded-md border text-left transition-colors disabled:pointer-events-none disabled:opacity-70 ${
+                    active
+                      ? "border-primary ring-1 ring-primary"
+                      : "border-border/70 hover:border-foreground/30"
+                  }`}
+                >
+                  <div className="relative h-16 w-full" style={{ background: preset.preview }}>
+                    <span className="absolute left-1.5 top-1.5 rounded-sm bg-black/50 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-sm">
+                      {busy ? "Ставим…" : active ? "Активен" : "Анимация"}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-0.5 bg-card px-2 py-1.5">
+                    <span className="text-foreground text-xs font-medium">{preset.name}</span>
+                    <span className="text-muted-foreground line-clamp-1 text-[10px]">{preset.description}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
         </div>
 
         <If condition={enabled}>
@@ -562,27 +859,29 @@ export function Backgrounds() {
             />
           </div>
 
-          <div className="flex flex-col gap-2">
-            <Label>Как вписать изображение</Label>
-            <Select
-              value={fit}
-              onValueChange={(value) => {
-                setFit(value as BackgroundFit);
-                persist(BACKGROUND_SETTINGS_KEYS.fit, value);
-              }}
-            >
-              <SelectTrigger className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {FIT_OPTIONS.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>
-                    {option.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          {(!bgKind || bgKind === "image") && (
+            <div className="flex flex-col gap-2">
+              <Label>Как вписать изображение</Label>
+              <Select
+                value={fit}
+                onValueChange={(value) => {
+                  setFit(value as BackgroundFit);
+                  persist(BACKGROUND_SETTINGS_KEYS.fit, value);
+                }}
+              >
+                <SelectTrigger className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {FIT_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
         </If>
 
         <div className="flex flex-col gap-3 rounded-lg border border-dashed border-border/70 p-3">
