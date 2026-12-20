@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-import { Check, Info, Palette, RotateCcw, Save, Trash2 } from "lucide-react";
+import { Check, Info, Paintbrush, RotateCcw, Save, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { Alert } from "@ui/components/ui/alert";
@@ -260,7 +260,7 @@ export function ThemeEditor() {
   };
 
   return (
-    <ExpandableCard title="Редактор темы" icon={<Palette className="h-4 w-4" />}>
+    <ExpandableCard title="Редактор темы" icon={<Paintbrush className="h-4 w-4" />}>
       <div className="flex flex-col gap-5 px-3 pt-2">
         {!enabled && (
           <Alert variant="default" className="cursor-default">
