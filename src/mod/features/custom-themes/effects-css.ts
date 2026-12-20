@@ -62,6 +62,16 @@ export function buildCustomThemeEffectsCss(
         backdrop-filter: blur(${blur}px) saturate(1.35) !important;
         -webkit-backdrop-filter: blur(${blur}px) saturate(1.35) !important;
       }
+      [class*="Navbar_root"]::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: -1;
+        pointer-events: none;
+        border-radius: inherit;
+        backdrop-filter: blur(${blur}px) saturate(1.35) !important;
+        -webkit-backdrop-filter: blur(${blur}px) saturate(1.35) !important;
+      }
     `);
   }
 
