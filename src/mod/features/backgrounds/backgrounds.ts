@@ -219,7 +219,7 @@ function paintMedia(source: StoredBackground, settings: BackgroundSettings): boo
       : kind === "video"
         ? `video:${source.url ?? ""}`
         : kind === "preset"
-          ? `preset:${source.presetId ?? ""}`
+          ? `preset:${source.presetId ?? ""}:${settings.presetFps}`
           : "";
 
   if (!sourceKey) return false;
@@ -289,7 +289,7 @@ function paintMedia(source: StoredBackground, settings: BackgroundSettings): boo
       canvas.style.display = "block";
       canvas.style.pointerEvents = "none";
       targetLayer.appendChild(canvas);
-      mediaDispose = mountBackgroundPreset(canvas, presetId);
+      mediaDispose = mountBackgroundPreset(canvas, presetId, { fps: settings.presetFps });
     } else {
       return false;
     }

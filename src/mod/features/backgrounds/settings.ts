@@ -1,10 +1,12 @@
 export type BackgroundFit = "cover" | "contain" | "stretch" | "tile";
+export type BackgroundPresetFps = 60 | 120;
 
 export interface BackgroundSettings {
   enabled: boolean;
   blur: number;
   dim: number;
   fit: BackgroundFit;
+  presetFps: BackgroundPresetFps;
 }
 
 export const BACKGROUND_SETTINGS_KEYS = {
@@ -12,6 +14,7 @@ export const BACKGROUND_SETTINGS_KEYS = {
   blur: "backgrounds/blur",
   dim: "backgrounds/dim",
   fit: "backgrounds/fit",
+  presetFps: "backgrounds/presetFps",
 } as const;
 
 export const BACKGROUND_LIMITS = {
@@ -24,6 +27,7 @@ const DEFAULT_SETTINGS: BackgroundSettings = {
   blur: BACKGROUND_LIMITS.blur.fallback,
   dim: BACKGROUND_LIMITS.dim.fallback,
   fit: "cover",
+  presetFps: 60,
 };
 
 const FITS: BackgroundFit[] = ["cover", "contain", "stretch", "tile"];
@@ -46,12 +50,17 @@ function readFit(value: unknown): BackgroundFit {
     : DEFAULT_SETTINGS.fit;
 }
 
+function readPresetFps(value: unknown): BackgroundPresetFps {
+  return value === 120 ? 120 : DEFAULT_SETTINGS.presetFps;
+}
+
 async function loadSettings(): Promise<void> {
-  const [enabled, blur, dim, fit] = await Promise.all([
+  const [enabled, blur, dim, fit, presetFps] = await Promise.all([
     window.yandexMusicMod.getStorageValue(BACKGROUND_SETTINGS_KEYS.enabled),
     window.yandexMusicMod.getStorageValue(BACKGROUND_SETTINGS_KEYS.blur),
     window.yandexMusicMod.getStorageValue(BACKGROUND_SETTINGS_KEYS.dim),
     window.yandexMusicMod.getStorageValue(BACKGROUND_SETTINGS_KEYS.fit),
+    window.yandexMusicMod.getStorageValue(BACKGROUND_SETTINGS_KEYS.presetFps),
   ]);
 
   currentSettings = {
@@ -59,6 +68,7 @@ async function loadSettings(): Promise<void> {
     blur: readNumber(blur, DEFAULT_SETTINGS.blur, BACKGROUND_LIMITS.blur.min, BACKGROUND_LIMITS.blur.max),
     dim: readNumber(dim, DEFAULT_SETTINGS.dim, BACKGROUND_LIMITS.dim.min, BACKGROUND_LIMITS.dim.max),
     fit: readFit(fit),
+    presetFps: readPresetFps(presetFps),
   };
 }
 
@@ -98,6 +108,9 @@ export function initSettings(): void {
         break;
       case BACKGROUND_SETTINGS_KEYS.fit:
         currentSettings = { ...currentSettings, fit: readFit(value) };
+        break;
+      case BACKGROUND_SETTINGS_KEYS.presetFps:
+        currentSettings = { ...currentSettings, presetFps: readPresetFps(value) };
         break;
     }
   });

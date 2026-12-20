@@ -6,7 +6,15 @@ export type BackgroundPresetId =
   | "rain"
   | "rings"
   | "grid"
-  | "matrix";
+  | "matrix"
+  | "nebula"
+  | "lava"
+  | "snow"
+  | "bubbles"
+  | "fireflies"
+  | "comet"
+  | "topo"
+  | "prism";
 
 export interface BackgroundPresetDefinition {
   id: BackgroundPresetId;
@@ -73,6 +81,62 @@ export const BACKGROUND_PRESETS: readonly BackgroundPresetDefinition[] = [
     preview:
       "repeating-linear-gradient(90deg, #00ff8818 0 2px, transparent 2px 16px), linear-gradient(160deg, #020806, #06170f)",
   },
+  {
+    id: "nebula",
+    name: "Туманность",
+    description: "Космическая дымка и звёзды",
+    preview:
+      "radial-gradient(circle at 28% 35%, #5b3df588, transparent 42%), radial-gradient(circle at 72% 62%, #c13df088, transparent 45%), radial-gradient(circle at 52% 18%, #35b6ff66, transparent 38%), linear-gradient(160deg, #05030f, #0b0a21)",
+  },
+  {
+    id: "lava",
+    name: "Лава-лампа",
+    description: "Тёплые живые пузыри",
+    preview:
+      "radial-gradient(circle at 30% 35%, #ff7b1f99, transparent 42%), radial-gradient(circle at 70% 60%, #ff2d7a99, transparent 46%), radial-gradient(circle at 50% 85%, #6a1fff88, transparent 48%), linear-gradient(160deg, #160306, #2a0710)",
+  },
+  {
+    id: "snow",
+    name: "Снегопад",
+    description: "Лёгкие хлопья в зимнем воздухе",
+    preview:
+      "radial-gradient(circle at 25% 25%, #ffffff55 0 2px, transparent 3px), radial-gradient(circle at 70% 45%, #ffffff44 0 2px, transparent 3px), radial-gradient(circle at 45% 75%, #ffffff55 0 2px, transparent 3px), linear-gradient(160deg, #071426, #1a3757)",
+  },
+  {
+    id: "bubbles",
+    name: "Пузыри",
+    description: "Прозрачные сферы поднимаются вверх",
+    preview:
+      "radial-gradient(circle at 30% 30%, #9ff5ff66 0 10px, transparent 11px), radial-gradient(circle at 70% 55%, #b6a0ff55 0 14px, transparent 15px), linear-gradient(160deg, #04131f, #0d3540)",
+  },
+  {
+    id: "fireflies",
+    name: "Светлячки",
+    description: "Тёплые искры в ночном лесу",
+    preview:
+      "radial-gradient(circle at 28% 45%, #ffe27a99, transparent 12%), radial-gradient(circle at 62% 35%, #c6ff6b88, transparent 10%), radial-gradient(circle at 78% 72%, #ffd15a88, transparent 12%), linear-gradient(160deg, #04100b, #0b1f17)",
+  },
+  {
+    id: "comet",
+    name: "Кометы",
+    description: "Звёздный поток и падающие кометы",
+    preview:
+      "linear-gradient(135deg, transparent 42%, #b8e6ffaa 45%, transparent 47%), radial-gradient(circle at 25% 30%, #ffffff66 0 1.5px, transparent 2px), radial-gradient(circle at 72% 62%, #9fd8ff55 0 2px, transparent 3px), linear-gradient(160deg, #040718, #0c1338)",
+  },
+  {
+    id: "topo",
+    name: "Топография",
+    description: "Живые контурные линии",
+    preview:
+      "repeating-linear-gradient(155deg, transparent 0 10px, #6fe7ff44 11px 12px, transparent 13px 22px), linear-gradient(160deg, #07111f, #10283d)",
+  },
+  {
+    id: "prism",
+    name: "Призма",
+    description: "Вращающиеся лучи света",
+    preview:
+      "conic-gradient(from 210deg at 50% 50%, #ff4fd866, transparent 30deg, #2de2e666 100deg, transparent 140deg, #ffb34755 200deg, transparent 240deg, #7a5cff66 300deg, transparent 360deg), #06040f",
+  },
 ] as const;
 
 export function isBackgroundPresetId(value: unknown): value is BackgroundPresetId {
@@ -129,12 +193,49 @@ interface RingState {
   hue: number;
 }
 
+interface Snowflake {
+  x: number;
+  y: number;
+  size: number;
+  speed: number;
+  drift: number;
+  phase: number;
+  alpha: number;
+}
+
+interface Bubble {
+  x: number;
+  y: number;
+  size: number;
+  speed: number;
+  phase: number;
+  hue: number;
+}
+
+interface Firefly {
+  x: number;
+  y: number;
+  phase: number;
+  speed: number;
+  size: number;
+  hue: number;
+}
+
+export interface BackgroundPresetOptions {
+  /** Целевая частота кадров: 60 или 120. На 60 Гц мониторе выше 60 не поднимется. */
+  fps?: 60 | 120;
+}
+
 /**
  * Рисует выбранный анимированный фон на canvas и возвращает функцию очистки.
  * Анимация автоматически ставится на паузу, когда окно не в фокусе или скрыто,
  * и отключается при системном prefers-reduced-motion.
  */
-export function mountBackgroundPreset(canvas: HTMLCanvasElement, presetId: BackgroundPresetId): () => void {
+export function mountBackgroundPreset(
+  canvas: HTMLCanvasElement,
+  presetId: BackgroundPresetId,
+  options: BackgroundPresetOptions = {},
+): () => void {
   const ctx = canvas.getContext("2d", { alpha: false });
   if (!ctx) return () => {};
 
@@ -143,6 +244,7 @@ export function mountBackgroundPreset(canvas: HTMLCanvasElement, presetId: Backg
   let height = 0;
   let disposed = false;
   let rafId = 0;
+  const targetFps = options.fps === 120 ? 120 : 60;
   let lastFrame = 0;
   let lastTime = 0;
   let active = !document.hidden && document.hasFocus();
@@ -186,6 +288,34 @@ export function mountBackgroundPreset(canvas: HTMLCanvasElement, presetId: Backg
 
   const rings: RingState[] = [];
   let nextRingAt = 0;
+
+  const snowflakes: Snowflake[] = Array.from({ length: 170 }, () => ({
+    x: rng(),
+    y: rng(),
+    size: 1 + rng() * 3.1,
+    speed: 0.025 + rng() * 0.075,
+    drift: 0.012 + rng() * 0.035,
+    phase: rng() * Math.PI * 2,
+    alpha: 0.28 + rng() * 0.6,
+  }));
+
+  const bubbles: Bubble[] = Array.from({ length: 48 }, () => ({
+    x: rng(),
+    y: rng(),
+    size: 0.012 + rng() * 0.045,
+    speed: 0.025 + rng() * 0.06,
+    phase: rng() * Math.PI * 2,
+    hue: 178 + rng() * 110,
+  }));
+
+  const fireflies: Firefly[] = Array.from({ length: 54 }, () => ({
+    x: rng(),
+    y: rng(),
+    phase: rng() * Math.PI * 2,
+    speed: 0.35 + rng() * 0.9,
+    size: 1.4 + rng() * 2.2,
+    hue: 38 + rng() * 36,
+  }));
 
   const resize = () => {
     const cssWidth = Math.max(1, window.innerWidth);
@@ -371,7 +501,7 @@ export function mountBackgroundPreset(canvas: HTMLCanvasElement, presetId: Backg
     ctx.restore();
   };
 
-  const drawParticles = (t: number) => {
+  const drawParticles = (t: number, dt: number) => {
     const bg = ctx.createRadialGradient(width * 0.3, height * 0.35, 0, width * 0.5, height * 0.5, Math.max(width, height) * 0.8);
     bg.addColorStop(0, "#122447");
     bg.addColorStop(0.55, "#0a1327");
@@ -379,7 +509,6 @@ export function mountBackgroundPreset(canvas: HTMLCanvasElement, presetId: Backg
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, width, height);
 
-    const dt = 1 / 30;
     for (const p of particles) {
       p.x = (p.x + p.vx * dt + 1) % 1;
       p.y = (p.y + p.vy * dt + 1) % 1;
@@ -428,7 +557,7 @@ export function mountBackgroundPreset(canvas: HTMLCanvasElement, presetId: Backg
     ctx.restore();
   };
 
-  const drawRain = (t: number) => {
+  const drawRain = (t: number, dt: number) => {
     const bg = ctx.createLinearGradient(0, 0, 0, height);
     bg.addColorStop(0, "#030d13");
     bg.addColorStop(0.55, "#071c24");
@@ -443,7 +572,6 @@ export function mountBackgroundPreset(canvas: HTMLCanvasElement, presetId: Backg
     ctx.fillStyle = glow;
     ctx.fillRect(0, 0, width, height);
 
-    const dt = 1 / 30;
     ctx.save();
     ctx.globalCompositeOperation = "lighter";
     for (const drop of drops) {
@@ -615,7 +743,7 @@ export function mountBackgroundPreset(canvas: HTMLCanvasElement, presetId: Backg
     ctx.fillRect(0, horizon - 1, width, 2);
   };
 
-  const drawMatrix = (t: number) => {
+  const drawMatrix = (t: number, dt: number) => {
     ctx.fillStyle = "rgba(2, 8, 6, 0.32)";
     ctx.fillRect(0, 0, width, height);
 
@@ -625,7 +753,6 @@ export function mountBackgroundPreset(canvas: HTMLCanvasElement, presetId: Backg
     ctx.textBaseline = "top";
 
     const totalRows = Math.ceil(height / (colWidth * 1.04)) + 2;
-    const dt = 1 / 30;
 
     for (let i = 0; i < count; i += 1) {
       const column = columns[i % columns.length];
@@ -658,18 +785,355 @@ export function mountBackgroundPreset(canvas: HTMLCanvasElement, presetId: Backg
     void t;
   };
 
-  const drawFrame = (now: number) => {
-    if (disposed) return;
-    rafId = window.requestAnimationFrame(drawFrame);
+  const drawNebula = (t: number) => {
+    const bg = ctx.createLinearGradient(0, 0, width, height);
+    bg.addColorStop(0, "#04030d");
+    bg.addColorStop(0.5, "#0b0924");
+    bg.addColorStop(1, "#050416");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
 
-    if (!active) return;
+    const clouds = [
+      { x: 0.26, y: 0.36, r: 0.46, c: "95, 61, 245", sx: 0.11, sy: 0.09, ax: 0.08, ay: 0.06, p: 0.2 },
+      { x: 0.76, y: 0.58, r: 0.5, c: "214, 61, 240", sx: 0.09, sy: 0.12, ax: 0.09, ay: 0.07, p: 1.7 },
+      { x: 0.54, y: 0.2, r: 0.36, c: "53, 182, 255", sx: 0.13, sy: 0.08, ax: 0.07, ay: 0.05, p: 3.1 },
+      { x: 0.4, y: 0.78, r: 0.34, c: "45, 226, 200", sx: 0.08, sy: 0.1, ax: 0.08, ay: 0.05, p: 4.6 },
+    ];
 
-    const fpsInterval = 1000 / 30;
-    if (now - lastFrame < fpsInterval) return;
-    lastFrame = now;
-    const t = (now - startedAt) / 1000;
-    lastTime = now;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (const cloud of clouds) {
+      const cx = (cloud.x + Math.sin(t * cloud.sx + cloud.p) * cloud.ax) * width;
+      const cy = (cloud.y + Math.cos(t * cloud.sy + cloud.p * 1.4) * cloud.ay) * height;
+      const radius = cloud.r * Math.max(width, height);
+      const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius);
+      grad.addColorStop(0, `rgba(${cloud.c}, 0.34)`);
+      grad.addColorStop(0.42, `rgba(${cloud.c}, 0.14)`);
+      grad.addColorStop(1, `rgba(${cloud.c}, 0)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+    }
 
+    ctx.save();
+    ctx.translate(width * 0.5, height * 0.48);
+    ctx.rotate(-0.48);
+    const band = ctx.createLinearGradient(-width * 0.62, 0, width * 0.62, 0);
+    band.addColorStop(0, "rgba(120, 110, 255, 0)");
+    band.addColorStop(0.35, "rgba(120, 110, 255, 0.12)");
+    band.addColorStop(0.55, "rgba(110, 215, 255, 0.14)");
+    band.addColorStop(1, "rgba(110, 215, 255, 0)");
+    ctx.fillStyle = band;
+    ctx.fillRect(-width * 0.66, -height * 0.1, width * 1.32, height * 0.2);
+    ctx.restore();
+
+    for (const star of stars) {
+      const twinkle = 0.3 + 0.7 * Math.abs(Math.sin(t * star.speed * 0.55 + star.phase));
+      ctx.fillStyle = `rgba(228, 237, 255, ${twinkle * 0.72})`;
+      ctx.beginPath();
+      ctx.arc(star.x * width, star.y * height, star.size * 0.62, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  const drawLava = (t: number) => {
+    const bg = ctx.createLinearGradient(0, 0, 0, height);
+    bg.addColorStop(0, "#15030a");
+    bg.addColorStop(0.5, "#260712");
+    bg.addColorStop(1, "#0d0208");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+
+    const blobs = [
+      { x: 0.26, y: 0.44, r: 0.38, c: "255, 106, 31", sx: 0.14, sy: 0.1, ax: 0.1, ay: 0.12, p: 0 },
+      { x: 0.7, y: 0.36, r: 0.4, c: "255, 45, 122", sx: 0.11, sy: 0.13, ax: 0.11, ay: 0.1, p: 1.8 },
+      { x: 0.52, y: 0.78, r: 0.42, c: "122, 31, 255", sx: 0.09, sy: 0.11, ax: 0.1, ay: 0.08, p: 3.4 },
+      { x: 0.18, y: 0.85, r: 0.28, c: "255, 178, 51", sx: 0.15, sy: 0.09, ax: 0.08, ay: 0.07, p: 5.1 },
+      { x: 0.86, y: 0.8, r: 0.3, c: "255, 61, 92", sx: 0.1, sy: 0.14, ax: 0.06, ay: 0.08, p: 4.2 },
+    ];
+
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (const blob of blobs) {
+      const cx = (blob.x + Math.sin(t * blob.sx + blob.p) * blob.ax) * width;
+      const cy = (blob.y + Math.cos(t * blob.sy + blob.p * 1.3) * blob.ay) * height;
+      const radius = blob.r * Math.max(width, height);
+      const grad = ctx.createRadialGradient(cx, cy, radius * 0.05, cx, cy, radius);
+      grad.addColorStop(0, `rgba(${blob.c}, 0.5)`);
+      grad.addColorStop(0.45, `rgba(${blob.c}, 0.2)`);
+      grad.addColorStop(1, `rgba(${blob.c}, 0)`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+    }
+    ctx.restore();
+
+    const vignette = ctx.createRadialGradient(width * 0.5, height * 0.5, width * 0.15, width * 0.5, height * 0.5, Math.max(width, height) * 0.7);
+    vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
+    vignette.addColorStop(1, "rgba(0, 0, 0, 0.55)");
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, width, height);
+  };
+
+  const drawSnow = (t: number, dt: number) => {
+    const bg = ctx.createLinearGradient(0, 0, 0, height);
+    bg.addColorStop(0, "#071426");
+    bg.addColorStop(0.55, "#163450");
+    bg.addColorStop(1, "#0a1b2f");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+
+    const moon = ctx.createRadialGradient(width * 0.78, height * 0.18, 0, width * 0.78, height * 0.18, height * 0.42);
+    moon.addColorStop(0, "rgba(198, 230, 255, 0.28)");
+    moon.addColorStop(0.35, "rgba(140, 196, 255, 0.09)");
+    moon.addColorStop(1, "rgba(140, 196, 255, 0)");
+    ctx.fillStyle = moon;
+    ctx.fillRect(0, 0, width, height);
+
+    const scale = Math.max(1, height / 900);
+    ctx.save();
+    for (const flake of snowflakes) {
+      flake.y = (flake.y + flake.speed * dt) % 1.04;
+      const x = (flake.x + Math.sin(t * 0.65 + flake.phase) * flake.drift + 1) % 1;
+      const y = flake.y * height;
+      const radius = flake.size * scale;
+      ctx.fillStyle = `rgba(235, 246, 255, ${flake.alpha})`;
+      ctx.beginPath();
+      ctx.arc(x * width, y, radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
+    const haze = ctx.createLinearGradient(0, height * 0.7, 0, height);
+    haze.addColorStop(0, "rgba(210, 232, 255, 0)");
+    haze.addColorStop(1, "rgba(210, 232, 255, 0.1)");
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, 0, width, height);
+  };
+
+  const drawBubbles = (t: number, dt: number) => {
+    const bg = ctx.createLinearGradient(0, 0, width * 0.4, height);
+    bg.addColorStop(0, "#03111c");
+    bg.addColorStop(0.55, "#082632");
+    bg.addColorStop(1, "#04131f");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+
+    const scale = Math.min(width, height);
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    for (const bubble of bubbles) {
+      bubble.y -= bubble.speed * dt;
+      if (bubble.y < -0.1) {
+        bubble.y = 1.1;
+        bubble.x = (bubble.x + 0.37) % 1;
+      }
+      const cx = (bubble.x + Math.sin(t * 0.8 + bubble.phase) * 0.018) * width;
+      const cy = bubble.y * height;
+      const radius = Math.max(4, bubble.size * scale);
+      const grad = ctx.createRadialGradient(cx - radius * 0.32, cy - radius * 0.35, radius * 0.05, cx, cy, radius);
+      grad.addColorStop(0, "rgba(255, 255, 255, 0.2)");
+      grad.addColorStop(0.5, `hsla(${bubble.hue}, 75%, 70%, 0.06)`);
+      grad.addColorStop(0.88, `hsla(${bubble.hue}, 90%, 76%, 0.28)`);
+      grad.addColorStop(1, `hsla(${bubble.hue}, 90%, 82%, 0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = `hsla(${bubble.hue}, 95%, 82%, 0.4)`;
+      ctx.lineWidth = Math.max(1, radius * 0.045);
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius * 0.94, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = "rgba(255, 255, 255, 0.55)";
+      ctx.beginPath();
+      ctx.arc(cx - radius * 0.32, cy - radius * 0.36, Math.max(1, radius * 0.11), 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  const drawFireflies = (t: number) => {
+    const bg = ctx.createLinearGradient(0, 0, 0, height);
+    bg.addColorStop(0, "#03100b");
+    bg.addColorStop(0.55, "#0a1e16");
+    bg.addColorStop(1, "#030b08");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+
+    const glow = ctx.createRadialGradient(width * 0.45, height * 0.6, 0, width * 0.45, height * 0.6, Math.max(width, height) * 0.55);
+    glow.addColorStop(0, "rgba(96, 200, 138, 0.14)");
+    glow.addColorStop(0.5, "rgba(64, 120, 90, 0.05)");
+    glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, width, height);
+
+    const scale = Math.max(1, height / 900);
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (const fly of fireflies) {
+      const x = (fly.x + Math.sin(t * fly.speed * 0.48 + fly.phase) * 0.075) * width;
+      const y = (fly.y + Math.cos(t * fly.speed * 0.4 + fly.phase * 1.35) * 0.065) * height;
+      const blink = 0.2 + 0.8 * Math.pow(Math.max(0, Math.sin(t * fly.speed * 1.55 + fly.phase)), 2);
+      const radius = fly.size * scale;
+      const halo = ctx.createRadialGradient(x, y, 0, x, y, radius * 6.2);
+      halo.addColorStop(0, `hsla(${fly.hue}, 100%, 82%, ${0.85 * blink})`);
+      halo.addColorStop(0.22, `hsla(${fly.hue}, 95%, 65%, ${0.4 * blink})`);
+      halo.addColorStop(1, `hsla(${fly.hue}, 90%, 60%, 0)`);
+      ctx.fillStyle = halo;
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 6.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = `hsla(${fly.hue}, 100%, 92%, ${0.9 * blink})`;
+      ctx.beginPath();
+      ctx.arc(x, y, radius * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  const drawComet = (t: number) => {
+    const bg = ctx.createLinearGradient(0, 0, width * 0.3, height);
+    bg.addColorStop(0, "#030515");
+    bg.addColorStop(0.55, "#0b1033");
+    bg.addColorStop(1, "#040513");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+
+    const milky = ctx.createLinearGradient(0, height, width, 0);
+    milky.addColorStop(0, "rgba(90, 110, 255, 0)");
+    milky.addColorStop(0.45, "rgba(90, 130, 255, 0.1)");
+    milky.addColorStop(0.55, "rgba(170, 210, 255, 0.12)");
+    milky.addColorStop(1, "rgba(170, 210, 255, 0)");
+    ctx.fillStyle = milky;
+    ctx.fillRect(0, 0, width, height);
+
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (const star of stars) {
+      const twinkle = 0.3 + 0.7 * Math.abs(Math.sin(t * star.speed * 0.5 + star.phase));
+      ctx.fillStyle = `rgba(220, 235, 255, ${twinkle * 0.65})`;
+      ctx.beginPath();
+      ctx.arc(star.x * width, star.y * height, star.size * 0.58, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    for (let i = 0; i < 5; i += 1) {
+      const cycle = 4.2 + i * 1.35;
+      const progress = ((t + i * 1.9) % cycle) / cycle;
+      if (progress > 0.65) continue;
+      const p = progress / 0.65;
+      const alpha = Math.sin(p * Math.PI);
+      const headX = width * (1.08 - p * 1.12);
+      const headY = height * (-0.06 + p * 0.88 + (i % 3) * 0.04);
+      const len = Math.max(width, height) * (0.16 + (i % 3) * 0.035);
+      const tailX = headX + len * 0.72;
+      const tailY = headY - len * 0.34;
+      const grad = ctx.createLinearGradient(headX, headY, tailX, tailY);
+      grad.addColorStop(0, `rgba(230, 246, 255, ${0.9 * alpha})`);
+      grad.addColorStop(0.25, `rgba(150, 210, 255, ${0.5 * alpha})`);
+      grad.addColorStop(1, "rgba(150, 210, 255, 0)");
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = Math.max(1.2, height * 0.0024);
+      ctx.beginPath();
+      ctx.moveTo(headX, headY);
+      ctx.lineTo(tailX, tailY);
+      ctx.stroke();
+
+      const headGlow = ctx.createRadialGradient(headX, headY, 0, headX, headY, height * 0.035);
+      headGlow.addColorStop(0, `rgba(255, 255, 255, ${0.95 * alpha})`);
+      headGlow.addColorStop(0.3, `rgba(170, 220, 255, ${0.5 * alpha})`);
+      headGlow.addColorStop(1, "rgba(170, 220, 255, 0)");
+      ctx.fillStyle = headGlow;
+      ctx.beginPath();
+      ctx.arc(headX, headY, height * 0.035, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  const drawTopo = (t: number) => {
+    const bg = ctx.createLinearGradient(0, 0, width, height);
+    bg.addColorStop(0, "#06101c");
+    bg.addColorStop(0.55, "#0b2233");
+    bg.addColorStop(1, "#050d18");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+
+    const scale = Math.max(1, height / 900);
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    const lineCount = 16;
+    for (let i = 0; i < lineCount; i += 1) {
+      const baseY = (0.04 + (i / lineCount) * 0.98) * height;
+      const amp = (0.035 + (i % 4) * 0.012) * height;
+      const hue = 182 + i * 8.5;
+      const alpha = 0.14 + ((i % 3) / 3) * 0.16;
+      ctx.beginPath();
+      for (let j = 0; j <= 72; j += 1) {
+        const nx = j / 72;
+        const wave =
+          Math.sin(nx * Math.PI * (1.25 + (i % 3) * 0.2) + t * (0.28 + (i % 5) * 0.04) + i * 0.4) * amp +
+          Math.sin(nx * Math.PI * 2.7 - t * 0.18 + i * 0.82) * amp * 0.34;
+        const x = nx * width;
+        const y = baseY + wave;
+        if (j === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.strokeStyle = `hsla(${hue}, 88%, 68%, ${alpha})`;
+      ctx.lineWidth = Math.max(1, scale * (i % 3 === 0 ? 1.35 : 0.8));
+      ctx.stroke();
+    }
+    ctx.restore();
+  };
+
+  const drawPrism = (t: number) => {
+    ctx.fillStyle = "#05040f";
+    ctx.fillRect(0, 0, width, height);
+
+    const cx = width * 0.5;
+    const cy = height * 0.46;
+    const maxRadius = Math.hypot(width, height) * 0.62;
+    const beams = 12;
+    ctx.save();
+    ctx.globalCompositeOperation = "lighter";
+    for (let i = 0; i < beams; i += 1) {
+      const angle = t * 0.075 + (i / beams) * Math.PI * 2;
+      const halfWidth = 0.08 + Math.sin(t * 0.32 + i * 0.9) * 0.025;
+      const length = maxRadius * (0.82 + 0.16 * Math.sin(t * 0.25 + i * 1.7));
+      const x1 = cx + Math.cos(angle - halfWidth) * length;
+      const y1 = cy + Math.sin(angle - halfWidth) * length;
+      const x2 = cx + Math.cos(angle + halfWidth) * length;
+      const y2 = cy + Math.sin(angle + halfWidth) * length;
+      const hue = (i * 31 + t * 9) % 360;
+      const grad = ctx.createLinearGradient(cx, cy, cx + Math.cos(angle) * length, cy + Math.sin(angle) * length);
+      grad.addColorStop(0, `hsla(${hue}, 95%, 70%, 0.3)`);
+      grad.addColorStop(0.45, `hsla(${hue}, 92%, 62%, 0.12)`);
+      grad.addColorStop(1, `hsla(${hue}, 90%, 60%, 0)`);
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, Math.min(width, height) * 0.22);
+    core.addColorStop(0, "rgba(255, 255, 255, 0.85)");
+    core.addColorStop(0.2, "rgba(175, 200, 255, 0.36)");
+    core.addColorStop(0.6, "rgba(110, 90, 255, 0.08)");
+    core.addColorStop(1, "rgba(110, 90, 255, 0)");
+    ctx.fillStyle = core;
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.min(width, height) * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  };
+
+  const renderPresetFrame = (t: number, dt: number) => {
     switch (presetId) {
       case "aurora":
         drawAurora(t);
@@ -681,10 +1145,10 @@ export function mountBackgroundPreset(canvas: HTMLCanvasElement, presetId: Backg
         drawWaves(t);
         break;
       case "particles":
-        drawParticles(t);
+        drawParticles(t, dt);
         break;
       case "rain":
-        drawRain(t);
+        drawRain(t, dt);
         break;
       case "rings":
         drawRings(t);
@@ -693,9 +1157,50 @@ export function mountBackgroundPreset(canvas: HTMLCanvasElement, presetId: Backg
         drawGrid(t);
         break;
       case "matrix":
-        drawMatrix(t);
+        drawMatrix(t, dt);
+        break;
+      case "nebula":
+        drawNebula(t);
+        break;
+      case "lava":
+        drawLava(t);
+        break;
+      case "snow":
+        drawSnow(t, dt);
+        break;
+      case "bubbles":
+        drawBubbles(t, dt);
+        break;
+      case "fireflies":
+        drawFireflies(t);
+        break;
+      case "comet":
+        drawComet(t);
+        break;
+      case "topo":
+        drawTopo(t);
+        break;
+      case "prism":
+        drawPrism(t);
         break;
     }
+  };
+
+  const drawFrame = (now: number) => {
+    if (disposed) return;
+    rafId = window.requestAnimationFrame(drawFrame);
+
+    if (!active) return;
+
+    const fpsInterval = 1000 / targetFps;
+    if (now - lastFrame < fpsInterval) return;
+
+    const deltaSeconds = lastTime > 0 ? Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000)) : 1 / 60;
+    lastFrame = now;
+    lastTime = now;
+    const t = (now - startedAt) / 1000;
+
+    renderPresetFrame(t, deltaSeconds);
   };
 
   const prefersReducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
@@ -712,32 +1217,7 @@ export function mountBackgroundPreset(canvas: HTMLCanvasElement, presetId: Backg
     active = true;
     lastFrame = 0;
     startedAt = performance.now() - 4200;
-    switch (presetId) {
-      case "aurora":
-        drawAurora(4.2);
-        break;
-      case "mesh":
-        drawMesh(4.2);
-        break;
-      case "waves":
-        drawWaves(4.2);
-        break;
-      case "particles":
-        drawParticles(4.2);
-        break;
-      case "rain":
-        drawRain(4.2);
-        break;
-      case "rings":
-        drawRings(4.2);
-        break;
-      case "grid":
-        drawGrid(4.2);
-        break;
-      case "matrix":
-        drawMatrix(4.2);
-        break;
-    }
+    renderPresetFrame(4.2, 1 / 60);
     active = previousActive;
     void lastTime;
   };

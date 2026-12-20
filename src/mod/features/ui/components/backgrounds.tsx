@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 
-import { BACKGROUND_LIMITS, BACKGROUND_SETTINGS_KEYS, type BackgroundFit } from "~/mod/features/backgrounds/settings";
+import {
+  BACKGROUND_LIMITS,
+  BACKGROUND_SETTINGS_KEYS,
+  type BackgroundFit,
+  type BackgroundPresetFps,
+} from "~/mod/features/backgrounds/settings";
 import { refreshBackground } from "~/mod/features/backgrounds/backgrounds";
 import {
   deleteBackgroundImage,
@@ -40,6 +45,9 @@ import { THEME_KEYS, THEME_LABELS, resolveSecret, type ThemeId } from "~/mod/fea
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_DIMENSION = 2560;
 const KEEP_ORIGINAL_BYTES = 4 * 1024 * 1024;
+const BASE_PRESET_COUNT = 8;
+const BASE_PRESETS = BACKGROUND_PRESETS.slice(0, BASE_PRESET_COUNT);
+const MORE_PRESETS = BACKGROUND_PRESETS.slice(BASE_PRESET_COUNT);
 
 const FIT_OPTIONS: Array<{ value: BackgroundFit; label: string }> = [
   { value: "cover", label: "Заполнить экран" },
@@ -119,14 +127,14 @@ function buildPreviewYouTubeUrl(videoId: string): string {
   return `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?${params.toString()}`;
 }
 
-function PresetPreviewCanvas({ presetId }: { presetId: BackgroundPresetId }) {
+function PresetPreviewCanvas({ presetId, fps }: { presetId: BackgroundPresetId; fps: BackgroundPresetFps }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    return mountBackgroundPreset(canvas, presetId);
-  }, [presetId]);
+    return mountBackgroundPreset(canvas, presetId, { fps });
+  }, [presetId, fps]);
 
   return <canvas ref={canvasRef} className="block h-36 w-full" aria-hidden="true" />;
 }
@@ -189,6 +197,8 @@ export function Backgrounds() {
   const [videoId, setVideoId] = useState<string | null>(null);
   const [videoUrl, setVideoUrl] = useState<string | null>(null);
   const [presetId, setPresetId] = useState<BackgroundPresetId | null>(null);
+  const [presetFps, setPresetFps] = useState<BackgroundPresetFps>(60);
+  const [presetTab, setPresetTab] = useState<"base" | "more">("base");
   const [applyingPreset, setApplyingPreset] = useState<BackgroundPresetId | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [urlValue, setUrlValue] = useState("");
@@ -219,6 +229,7 @@ export function Backgrounds() {
         savedBlur,
         savedDim,
         savedFit,
+        savedPresetFps,
         image,
         savedAurora,
         savedAuroraIntensity,
@@ -235,6 +246,7 @@ export function Backgrounds() {
         window.yandexMusicMod.getStorageValue(BACKGROUND_SETTINGS_KEYS.blur),
         window.yandexMusicMod.getStorageValue(BACKGROUND_SETTINGS_KEYS.dim),
         window.yandexMusicMod.getStorageValue(BACKGROUND_SETTINGS_KEYS.fit),
+        window.yandexMusicMod.getStorageValue(BACKGROUND_SETTINGS_KEYS.presetFps),
         getBackgroundImage(),
         window.yandexMusicMod.getStorageValue(LIVE_VISUALS_KEYS.aurora),
         window.yandexMusicMod.getStorageValue(LIVE_VISUALS_KEYS.auroraIntensity),
@@ -254,6 +266,7 @@ export function Backgrounds() {
       if (savedFit === "cover" || savedFit === "contain" || savedFit === "stretch" || savedFit === "tile") {
         setFit(savedFit);
       }
+      if (savedPresetFps === 120) setPresetFps(120);
 
       if (typeof savedAurora === "boolean") setAurora(savedAurora);
       if (typeof savedAuroraIntensity === "number") setAuroraIntensity(savedAuroraIntensity);
@@ -284,7 +297,13 @@ export function Backgrounds() {
       setPreview(kind === "image" ? (image?.dataUrl ?? null) : null);
       setVideoId(kind === "youtube" ? (image?.videoId ?? null) : null);
       setVideoUrl(kind === "video" ? (image?.url ?? null) : null);
-      setPresetId(kind === "preset" && isBackgroundPresetId(image?.presetId) ? image.presetId : null);
+      const savedPresetId =
+        kind === "preset" && isBackgroundPresetId(image?.presetId) ? image.presetId : null;
+      setPresetId(savedPresetId);
+      if (savedPresetId) {
+        const presetIndex = BACKGROUND_PRESETS.findIndex((preset) => preset.id === savedPresetId);
+        setPresetTab(presetIndex >= BASE_PRESET_COUNT ? "more" : "base");
+      }
       setFileName(image?.name ?? null);
     })();
   }, []);
@@ -720,7 +739,7 @@ export function Backgrounds() {
             )}
             {bgKind === "preset" && presetId && (
               <div className="overflow-hidden rounded-md border">
-                <PresetPreviewCanvas presetId={presetId} />
+                <PresetPreviewCanvas presetId={presetId} fps={presetFps} />
               </div>
             )}
             {bgKind === "image" && preview && (
@@ -787,7 +806,7 @@ export function Backgrounds() {
           </span>
         </div>
 
-        <div className="flex flex-col gap-2">
+        <div className="flex flex-col gap-3">
           <div className="flex items-center gap-2 text-sm font-medium">
             <Film className="h-4 w-4" />
             Библиотека анимированных фонов
@@ -796,8 +815,59 @@ export function Backgrounds() {
             Готовые живые фоны — нажми на карточку, чтобы поставить её на фон приложения. Анимация работает без звука и
             останавливается, когда окно не в фокусе.
           </span>
+
+          <div className="flex items-center justify-between gap-3 rounded-md border border-border/60 px-2.5 py-2">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-foreground text-xs font-medium">Плавность анимации</span>
+              <span className="text-muted-foreground text-[10px]">Частота кадров анимированных фонов</span>
+            </div>
+            <div className="flex shrink-0 gap-1">
+              {([60, 120] as BackgroundPresetFps[]).map((fps) => (
+                <Button
+                  key={fps}
+                  type="button"
+                  size="sm"
+                  variant={presetFps === fps ? "default" : "outline"}
+                  className="h-7 px-2 text-xs"
+                  onClick={() => {
+                    setPresetFps(fps);
+                    persist(BACKGROUND_SETTINGS_KEYS.presetFps, fps);
+                    void refreshBackground();
+                  }}
+                >
+                  {fps} FPS
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex gap-1 rounded-md border border-border/60 p-1">
+            <button
+              type="button"
+              onClick={() => setPresetTab("base")}
+              className={`flex-1 rounded-sm px-2 py-1 text-xs font-medium transition-colors ${
+                presetTab === "base"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Базовые
+            </button>
+            <button
+              type="button"
+              onClick={() => setPresetTab("more")}
+              className={`flex-1 rounded-sm px-2 py-1 text-xs font-medium transition-colors ${
+                presetTab === "more"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              + Больше фонов
+            </button>
+          </div>
+
           <div className="grid grid-cols-2 gap-2">
-            {BACKGROUND_PRESETS.map((preset) => {
+            {(presetTab === "base" ? BASE_PRESETS : MORE_PRESETS).map((preset) => {
               const active = bgKind === "preset" && presetId === preset.id;
               const busy = applyingPreset === preset.id;
               return (
