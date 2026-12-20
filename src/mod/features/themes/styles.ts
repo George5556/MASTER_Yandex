@@ -63,12 +63,19 @@ export const THEME_CSS: Record<ThemeId, string> = {
     ${SCANLINES}
   `,
   glass: `
-    [data-test-id="PLAYERBAR_DESKTOP"],
+    /* Не используем backdrop-filter на навбаре и шапке: он создаёт stacking context,
+       из-за которого меню профиля оказывается под контентом, а тяжёлое размытие
+       тормозит открытие страниц. Делаем стекло через полупрозрачные слои. */
     [class*="Navbar_root"],
-    [class*="StickyHeader_container"],
     [class*="NavbarDesktop"] {
-      backdrop-filter: blur(26px) saturate(1.35);
-      -webkit-backdrop-filter: blur(26px) saturate(1.35);
+      background: color-mix(in srgb, var(--ym-background-color-primary-enabled-basic, #0e0f14) 72%, transparent) !important;
+    }
+    [class*="StickyHeader_container"] {
+      background: linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--ym-background-color-primary-enabled-basic, #0e0f14) 78%, transparent) 0%,
+        transparent 100%
+      ) !important;
     }
     [data-test-id="PLAYERBAR_DESKTOP"] {
       border: 1px solid rgba(255, 255, 255, 0.12) !important;

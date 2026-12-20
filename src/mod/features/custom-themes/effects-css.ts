@@ -4,13 +4,11 @@ import { CUSTOM_THEME_LIMITS, normalizeThemeNumber, type CustomThemeEffects } fr
 // theme surfaces get a modest glass alpha even if the opacity slider is at 100%.
 const BLUR_SURFACE_ALPHA_CAP = 82;
 
-const CHROME_SELECTORS = [
-  '[data-test-id="PLAYERBAR_DESKTOP"]',
-  '[data-test-id="VIBE_PLAYERBAR"]',
-  '[class*="Navbar_root"]',
-  '[class*="StickyHeader_container"]',
-  '[class*="NavbarDesktop"]',
-];
+// Навбар и NavbarDesktop сюда не входят: backdrop-filter создаёт stacking context
+// на предке профиля, и открытое меню профиля уходит под контент страницы.
+// VIBE_PLAYERBAR тоже исключён — на странице «Моей волны» это огромная область,
+// размытие которой сильно тормозит отрисовку.
+const CHROME_SELECTORS = ['[data-test-id="PLAYERBAR_DESKTOP"]', '[class*="StickyHeader_container"]'];
 
 const ROUNDING_SELECTORS = ['section[data-test-id="PLAYERBAR_DESKTOP"]', 'section[data-test-id="VIBE_PLAYERBAR"]'];
 
