@@ -86,8 +86,9 @@ function loadSettings() {
   if (settingsCache) return settingsCache;
 
   const primary = parseSettingsFile(settingsFilePath);
-  const loaded = primary ?? parseSettingsFile(settingsBackupPath) ?? {};
-  let needsSave = !primary;
+  const backup = parseSettingsFile(settingsBackupPath);
+  const loaded = primary ?? backup ?? {};
+  let needsSave = !primary || !backup;
 
   if (typeof loaded.downloadFolderPath !== "string" || !loaded.downloadFolderPath) {
     loaded.downloadFolderPath = defaultDownloadPath;
@@ -135,7 +136,8 @@ electron.ipcMain.handle("yandexMusicMod.selectDownloadFolder", async (_ev) => {
 // window API - открытие папки для загрузки треков
 electron.ipcMain.handle("yandexMusicMod.openFolder", async (_ev, folderPath) => {
   try {
-    await electron.openPath(folderPath);
+    const error = await electron.shell.openPath(folderPath);
+    if (error) return { success: false, error };
     return { success: true };
   } catch (error) {
     console.error("Failed to open folder:", error);
@@ -221,7 +223,7 @@ electron.ipcMain.handle(
       if (trackMeta.coverUri) {
         try {
           const url = `https://${trackMeta.coverUri.replaceAll("%%", "orig")}`;
-          const coverResponse = await axios.get(url, { responseType: "arraybuffer" });
+          const coverResponse = await axios.get(url, { responseType: "arraybuffer", timeout: 15000 });
           fs.writeFileSync(trackCoverPath, coverResponse.data);
 
           ffmpegArgs.push("-i", JSON.stringify(trackCoverPath));
@@ -308,7 +310,8 @@ electron.ipcMain.on("yandexMusicMod.openDownloadDirectory", async (_ev) => {
 
   saveFolder = loadSettings().downloadFolderPath || saveFolder;
 
-  await electron.openPath(saveFolder)
+  const error = await electron.shell.openPath(saveFolder);
+  if (error) console.error("Failed to open download directory:", error);
 });
 
 // window API - универсальный axios запрос

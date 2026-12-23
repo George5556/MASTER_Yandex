@@ -632,7 +632,9 @@ export function mountBackgroundPreset(
     ctx.globalCompositeOperation = "lighter";
     for (const ring of rings) {
       const progress = (t - ring.born) / duration;
+      if (progress < 0 || progress > 1) continue;
       const radius = maxRadius * (0.08 + progress * 0.95);
+      if (radius <= 0) continue;
       const alpha = (1 - progress) * 0.9;
       const hue = (ring.hue + progress * 60) % 360;
       const grad = ctx.createRadialGradient(cx, cy, radius * 0.82, cx, cy, radius * 1.15);
@@ -1245,7 +1247,9 @@ export function mountBackgroundPreset(
   };
 
   const drawStaticFrame = () => {
-    renderPresetFrame(4.2, 1 / 60);
+    // На паузе рисуем текущий момент, а не произвольное время: иначе кольца
+    // «Пульса» могли родиться позже отрисовываемого кадра и дать отрицательный радиус.
+    renderPresetFrame(elapsed, 0);
   };
 
   const syncActive = () => {

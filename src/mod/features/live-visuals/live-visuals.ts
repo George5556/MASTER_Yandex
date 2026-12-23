@@ -357,6 +357,23 @@ async function tick(): Promise<void> {
     const wantsWallpaper = settings.wallpaper;
     const wantsCover = settings.livingCover;
 
+    if (!wantsCover) {
+      setLivingCover(null);
+    }
+
+    // Без обоев текстовая прослойка не нужна: не создаём её и не трогаем DOM,
+    // если она уже погашена. Чистим и при полностью выключенных эффектах.
+    if (!wantsWallpaper) {
+      if (lastLayerOpacity !== "0") {
+        if (layer && layer.isConnected) layer.style.opacity = "0";
+        lastLayerOpacity = "0";
+      }
+
+      if (displayedLine !== null || pendingLine !== null || textNode?.style.opacity === "1") {
+        showLine(null);
+      }
+    }
+
     if (!wantsAurora && !wantsWallpaper && !wantsCover) return;
 
     ticks += 1;
@@ -393,22 +410,8 @@ async function tick(): Promise<void> {
       }
     }
 
-    if (!wantsCover) {
-      setLivingCover(null);
-    }
-
-    // Без обоев текстовая прослойка не нужна: не создаём её и не трогаем DOM,
-    // если она уже погашена.
+    // Без обоев дальше обновлять нечего (очистка уже выполнена выше).
     if (!wantsWallpaper) {
-      if (lastLayerOpacity !== "0") {
-        if (layer && layer.isConnected) layer.style.opacity = "0";
-        lastLayerOpacity = "0";
-      }
-
-      if (displayedLine !== null || pendingLine !== null || textNode?.style.opacity === "1") {
-        showLine(null);
-      }
-
       return;
     }
 

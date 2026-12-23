@@ -9,7 +9,6 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Toaster } from "@ui/components/ui/sonner";
 
-import { Playground } from "@ui/components/playground";
 import { IPChecker } from "@ui/components/ip-checker";
 import { FontChanger } from "@ui/components/font-changer";
 import { Devtools } from "@ui/components/devtools";
