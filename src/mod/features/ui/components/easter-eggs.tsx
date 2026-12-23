@@ -181,7 +181,7 @@ function celebrate(): void {
     vx: (Math.random() - 0.5) * 14,
     vy: -6 - Math.random() * 10,
     size: 5 + Math.random() * 7,
-    color: colors[Math.floor(Math.random() * colors.length)],
+    color: colors[Math.floor(Math.random() * colors.length)] ?? "#ffd166",
     rotation: Math.random() * Math.PI,
   }));
 

@@ -245,10 +245,11 @@ export function mountBackgroundPreset(
   let disposed = false;
   let rafId = 0;
   const targetFps = options.fps === 120 ? 120 : 60;
-  let lastFrame = 0;
+  let nextFrameDue = 0;
   let lastTime = 0;
+  let elapsed = 4.2;
   let active = !document.hidden && document.hasFocus();
-  let startedAt = performance.now();
+  let prefersReducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
   const stars: Star[] = Array.from({ length: 90 }, () => ({
     x: rng(),
@@ -318,18 +319,23 @@ export function mountBackgroundPreset(
   }));
 
   const resize = () => {
-    const cssWidth = Math.max(1, window.innerWidth);
-    const cssHeight = Math.max(1, window.innerHeight);
+    // Для превью в меню берём размер самого canvas, для полноэкранного фона он совпадает с окном.
+    const cssWidth = Math.max(1, canvas.clientWidth || window.innerWidth);
+    const cssHeight = Math.max(1, canvas.clientHeight || window.innerHeight);
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
     const targetW = cssWidth * dpr;
     const targetH = cssHeight * dpr;
     const maxPixels = 2_100_000;
     const scale = Math.min(1, Math.sqrt(maxPixels / Math.max(1, targetW * targetH)));
-    width = Math.max(320, Math.round(targetW * scale));
-    height = Math.max(180, Math.round(targetH * scale));
+    const nextWidth = Math.max(1, Math.round(targetW * scale));
+    const nextHeight = Math.max(1, Math.round(targetH * scale));
+    if (nextWidth === width && nextHeight === height) return false;
+    width = nextWidth;
+    height = nextHeight;
     canvas.width = width;
     canvas.height = height;
     ctx.imageSmoothingEnabled = true;
+    return true;
   };
 
   const drawAurora = (t: number) => {
@@ -1186,73 +1192,106 @@ export function mountBackgroundPreset(
     }
   };
 
-  const drawFrame = (now: number) => {
-    if (disposed) return;
+  const scheduleFrame = () => {
+    if (disposed || !active || prefersReducedMotion || rafId !== 0) return;
     rafId = window.requestAnimationFrame(drawFrame);
-
-    if (!active) return;
-
-    const fpsInterval = 1000 / targetFps;
-    if (now - lastFrame < fpsInterval) return;
-
-    const deltaSeconds = lastTime > 0 ? Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000)) : 1 / 60;
-    lastFrame = now;
-    lastTime = now;
-    const t = (now - startedAt) / 1000;
-
-    renderPresetFrame(t, deltaSeconds);
   };
 
-  const prefersReducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+  const stopFrameLoop = () => {
+    if (rafId !== 0) {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+  };
+
+  const drawFrame = (now: number) => {
+    rafId = 0;
+    if (disposed || !active || prefersReducedMotion) return;
+
+    const frameInterval = 1000 / targetFps;
+    if (nextFrameDue === 0) {
+      nextFrameDue = now;
+    }
+
+    // Небольшой допуск, чтобы кадр 60 Гц монитора не пропускался из-за долей миллисекунды.
+    if (now + 0.5 < nextFrameDue) {
+      scheduleFrame();
+      return;
+    }
+
+    // Копим фазу, а не измеряем интервал от последнего кадра: иначе погрешность
+    // rAF накапливается и вместо 60/120 FPS получается 40/80.
+    nextFrameDue += frameInterval;
+    if (nextFrameDue < now - frameInterval) {
+      nextFrameDue = now + frameInterval;
+    }
+
+    const deltaSeconds = lastTime > 0 ? Math.min(0.1, Math.max(0.001, (now - lastTime) / 1000)) : 1 / 60;
+    lastTime = now;
+    elapsed += deltaSeconds;
+
+    renderPresetFrame(elapsed, deltaSeconds);
+    scheduleFrame();
+  };
 
   const onResize = () => {
-    resize();
-    if (prefersReducedMotion) {
+    const changed = resize();
+    if (!changed) return;
+    if (prefersReducedMotion || !active) {
       drawStaticFrame();
+    } else {
+      renderPresetFrame(elapsed, 0);
     }
   };
 
   const drawStaticFrame = () => {
-    const previousActive = active;
-    active = true;
-    lastFrame = 0;
-    startedAt = performance.now() - 4200;
     renderPresetFrame(4.2, 1 / 60);
-    active = previousActive;
-    void lastTime;
   };
 
   const syncActive = () => {
-    active = !document.hidden && document.hasFocus();
-    lastFrame = 0;
-    lastTime = performance.now();
+    const nextActive = !document.hidden && document.hasFocus();
+    if (nextActive === active) return;
+    active = nextActive;
+    if (active && !prefersReducedMotion) {
+      nextFrameDue = 0;
+      lastTime = 0;
+      scheduleFrame();
+    } else {
+      stopFrameLoop();
+    }
   };
 
   resize();
   drawStaticFrame();
 
-  if (!prefersReducedMotion) {
-    rafId = window.requestAnimationFrame(drawFrame);
+  if (active && !prefersReducedMotion) {
+    scheduleFrame();
   }
 
   window.addEventListener("resize", onResize);
+  const resizeObserver = typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
+  resizeObserver?.observe(canvas);
   window.addEventListener("focus", syncActive);
   window.addEventListener("blur", syncActive);
   document.addEventListener("visibilitychange", syncActive);
   const reducedMotionQuery = window.matchMedia?.("(prefers-reduced-motion: reduce)");
   const onMotionChange = () => {
-    if (reducedMotionQuery?.matches) {
-      window.cancelAnimationFrame(rafId);
+    prefersReducedMotion = reducedMotionQuery?.matches ?? false;
+    if (prefersReducedMotion) {
+      stopFrameLoop();
       drawStaticFrame();
-    } else {
-      rafId = window.requestAnimationFrame(drawFrame);
+    } else if (active) {
+      nextFrameDue = 0;
+      lastTime = 0;
+      scheduleFrame();
     }
   };
   reducedMotionQuery?.addEventListener?.("change", onMotionChange);
 
   return () => {
     disposed = true;
-    window.cancelAnimationFrame(rafId);
+    stopFrameLoop();
+    resizeObserver?.disconnect();
     window.removeEventListener("resize", onResize);
     window.removeEventListener("focus", syncActive);
     window.removeEventListener("blur", syncActive);

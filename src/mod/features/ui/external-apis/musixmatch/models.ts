@@ -168,3 +168,31 @@ export interface AllMetaResponse {
     };
   };
 }
+
+export interface Lyrics {
+  lyrics_id?: number;
+  lyrics_body: string;
+  lyrics_language?: string;
+  lyrics_language_description?: string;
+  lyrics_copyright?: string;
+  updated_time?: string;
+}
+
+export interface Subtitle {
+  subtitle_id?: number;
+  subtitle_body: string;
+  subtitle_language?: string;
+  subtitle_language_description?: string;
+  subtitle_length?: number;
+  lyrics_copyright?: string;
+  updated_time?: string;
+}
+
+export interface Track {
+  track_id: number;
+  track_name: string;
+  artist_name: string;
+  album_name?: string;
+  track_length?: number;
+  track_rating?: number;
+}

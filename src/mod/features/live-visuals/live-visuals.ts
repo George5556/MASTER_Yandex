@@ -318,7 +318,7 @@ async function loadLyrics(id: string): Promise<void> {
   }
 }
 
-async function syncTrack(wantsCover: boolean): Promise<void> {
+async function syncTrack(wantsCover: boolean, wantsWallpaper: boolean): Promise<void> {
   let id = getPlayerTrackId();
 
   if (!id && document.querySelector(VIBE_PLAYER_SELECTOR)) {
@@ -330,8 +330,14 @@ async function syncTrack(wantsCover: boolean): Promise<void> {
     lyricsTrackId = null;
     lines = [];
     showLine(null);
+  }
 
-    if (id) void loadLyrics(id);
+  if (wantsWallpaper) {
+    if (id && lyricsTrackId !== id) void loadLyrics(id);
+  } else if (lyricsTrackId !== null) {
+    lyricsTrackId = null;
+    lines = [];
+    showLine(null);
   }
 
   if (wantsCover) setLivingCover(resolveCover(id));
@@ -363,7 +369,7 @@ async function tick(): Promise<void> {
     const durationSec = timing?.duration ?? null;
 
     if (ticks % TRACK_POLL_EVERY === 1) {
-      await syncTrack(wantsCover);
+      await syncTrack(wantsCover, wantsWallpaper);
     }
 
     if (wantsAurora) {

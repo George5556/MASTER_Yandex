@@ -25,55 +25,93 @@ console.log("bundled ffmpeg binary path:", pathToFfmpeg);
 
 const appFolder = electron.app.getPath("userData");
 const settingsFilePath = path.join(appFolder, "mod_settings.json");
+const settingsBackupPath = `${settingsFilePath}.bak`;
 const defaultDownloadPath = path.join(appFolder, "Downloads");
 
-// Создание папки для хранения настроек пользователя
-fs.mkdir(appFolder, { recursive: true }, (err) => {
-  if (err) return console.error(err);
+// Создание папок для настроек и загрузок до первого обращения к файлам.
+try {
+  fs.mkdirSync(appFolder, { recursive: true });
   console.log("mod_settings directory created successfully!");
-});
+} catch (error) {
+  console.error("Failed to create mod_settings directory:", error);
+}
 
-// Создание папки для загрузки треков
-fs.mkdir(defaultDownloadPath, { recursive: true }, (err) => {
-  if (err) return console.error(err);
+try {
+  fs.mkdirSync(defaultDownloadPath, { recursive: true });
   console.log("Default download directory created successfully!");
-});
+} catch (error) {
+  console.error("Failed to create default download directory:", error);
+}
 
-if (!fs.existsSync(settingsFilePath)) {
-  // Initialize settings with default download path on first run
-  const initialSettings = {
-    downloadFolderPath: defaultDownloadPath,
-  };
-  fs.writeFileSync(settingsFilePath, JSON.stringify(initialSettings, null, 2));
-} else {
+function parseSettingsFile(filePath) {
   try {
-    const settings = JSON.parse(fs.readFileSync(settingsFilePath, "utf8"));
-    // Set default download path if not already set
-    if (!settings.downloadFolderPath) {
-      settings.downloadFolderPath = defaultDownloadPath;
-      fs.writeFileSync(settingsFilePath, JSON.stringify(settings, null, 2));
+    const raw = fs.readFileSync(filePath, "utf8").replace(/^\uFEFF/, "");
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+  } catch (error) {
+    if (fs.existsSync(filePath)) {
+      console.warn(`Failed to read settings from ${path.basename(filePath)}:`, error.message);
     }
-  } catch (e) {
-    // If settings file is corrupted, recreate with defaults
-    const initialSettings = {
-      downloadFolderPath: defaultDownloadPath,
-    };
-    fs.writeFileSync(settingsFilePath, JSON.stringify(initialSettings, null, 2));
+  }
+  return null;
+}
+
+let settingsCache = null;
+
+function persistSettings() {
+  if (!settingsCache) return;
+
+  try {
+    const json = JSON.stringify(settingsCache, null, 2);
+    const tempPath = `${settingsFilePath}.tmp`;
+    fs.writeFileSync(tempPath, json, "utf8");
+    try {
+      fs.renameSync(tempPath, settingsFilePath);
+    } catch {
+      fs.writeFileSync(settingsFilePath, json, "utf8");
+      if (fs.existsSync(tempPath)) fs.unlinkSync(tempPath);
+    }
+
+    try {
+      fs.writeFileSync(settingsBackupPath, json, "utf8");
+    } catch (error) {
+      console.warn("Failed to write settings backup:", error);
+    }
+  } catch (error) {
+    console.error("Failed to save settings:", error);
   }
 }
 
+function loadSettings() {
+  if (settingsCache) return settingsCache;
+
+  const primary = parseSettingsFile(settingsFilePath);
+  const loaded = primary ?? parseSettingsFile(settingsBackupPath) ?? {};
+  let needsSave = !primary;
+
+  if (typeof loaded.downloadFolderPath !== "string" || !loaded.downloadFolderPath) {
+    loaded.downloadFolderPath = defaultDownloadPath;
+    needsSave = true;
+  }
+
+  settingsCache = loaded;
+  if (needsSave) persistSettings();
+  return settingsCache;
+}
+
+loadSettings();
+
 // window API - запрос настроек пользователя
 electron.ipcMain.handle("yandexMusicMod.getStorageValue", (_ev, key) => {
-  const settings = fs.readFileSync(settingsFilePath, "utf8") || "{}";
-  const parsed = JSON.parse(settings);
-  return parsed[key] !== undefined ? parsed[key] : null;
+  const settings = loadSettings();
+  return settings[key] !== undefined ? settings[key] : null;
 });
 
 // window API - установка настроек пользователя
 electron.ipcMain.on("yandexMusicMod.setStorageValue", (_ev, key, value) => {
-  const settings = JSON.parse(fs.readFileSync(settingsFilePath, "utf8"));
+  const settings = loadSettings();
   settings[key] = value;
-  fs.writeFileSync(settingsFilePath, JSON.stringify(settings, null, 2));
+  persistSettings();
 
   electron.BrowserWindow.getAllWindows().forEach((window) =>
     window.webContents.send("yandexMusicMod.storageValueUpdated", key, value),
@@ -121,12 +159,7 @@ electron.ipcMain.handle(
     if (customDownloadPath) {
       saveFolder = customDownloadPath;
     } else {
-      try {
-        const settings = JSON.parse(fs.readFileSync(settingsFilePath, "utf8"));
-        saveFolder = settings.downloadFolderPath || saveFolder;
-      } catch (e) {
-        console.error("Failed to parse settings:", e);
-      }
+      saveFolder = loadSettings().downloadFolderPath || saveFolder;
     }
 
     if (!fs.existsSync(saveFolder)) {
@@ -159,14 +192,9 @@ electron.ipcMain.handle(
       // Decrypt the data using the decryptYandexAudio function
       const decryptedData = await decryptYandexAudio(response.data, downloadInfo.key);
 
-      // Write decrypted data to file
-      fs.writeFile(trackFilePath, Buffer.from(decryptedData), (err) => {
-        if (err) {
-          console.error("Error saving decrypted file:", err);
-          return { ok: false, error: "Error saving decrypted file: " + err };
-        }
-        console.log("Download and Decryption Completed");
-      });
+      // Write decrypted data to file before ffmpeg starts reading it
+      await fs.promises.writeFile(trackFilePath, Buffer.from(decryptedData));
+      console.log("Download and Decryption Completed");
 
       // 2. Copy/reencode audio using direct ffmpeg command
       await new Promise((resolve, reject) => {
@@ -239,7 +267,7 @@ electron.ipcMain.handle(
 
       // Execute ffmpeg command to add metadata and cover
       await new Promise((resolve, reject) => {
-        const command = `${pathToFfmpeg} ${ffmpegArgs.join(" ")}`;
+        const command = `${JSON.stringify(pathToFfmpeg)} ${ffmpegArgs.join(" ")}`;
 
         console.log("Executing FFmpeg metadata command:", command);
 
@@ -278,16 +306,7 @@ electron.ipcMain.on("yandexMusicMod.openDownloadDirectory", async (_ev) => {
     saveFolder = (process.env.HOME || process.env.USERPROFILE) + "/YandexMod Download";
   }
 
-  if (customDownloadPath) {
-    saveFolder = customDownloadPath;
-  } else {
-    try {
-      const settings = JSON.parse(fs.readFileSync(settingsFilePath, "utf8"));
-      saveFolder = settings.downloadFolderPath || saveFolder;
-    } catch (e) {
-      console.log("failed to parse settings", e)
-    }
-  }
+  saveFolder = loadSettings().downloadFolderPath || saveFolder;
 
   await electron.openPath(saveFolder)
 });

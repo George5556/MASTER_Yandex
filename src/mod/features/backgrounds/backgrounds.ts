@@ -381,11 +381,25 @@ function paintFallbackBackdrop(): void {
   imageLayer.style.transform = "none";
 }
 
+const COVER_PRELOAD_TIMEOUT_MS = 4000;
+
 function preloadImage(url: string): Promise<void> {
   return new Promise((resolve) => {
     const image = new Image();
-    image.onload = () => resolve();
-    image.onerror = () => resolve();
+    let settled = false;
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      image.onload = null;
+      image.onerror = null;
+      resolve();
+    };
+
+    const timer = window.setTimeout(finish, COVER_PRELOAD_TIMEOUT_MS);
+    image.onload = finish;
+    image.onerror = finish;
     image.src = url;
   });
 }

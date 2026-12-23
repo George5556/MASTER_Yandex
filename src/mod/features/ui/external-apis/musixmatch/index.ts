@@ -87,6 +87,62 @@ class MusixmatchApi {
     }
   }
 
+  private async buildRequestConfig(
+    endpoint: "track.lyrics.get" | "track.subtitles.get",
+    trackName: string,
+    artistName: string,
+    duration?: number,
+  ): Promise<Result<{ method: "GET"; url: string; headers: Record<string, string> }, string>> {
+    try {
+      const paramsObject: Record<string, string> = {
+        ...baseApiParams,
+        usertoken: this.usertoken,
+        q_track: trackName,
+        q_artist: artistName,
+        page_size: "1",
+      };
+
+      if (endpoint === "track.subtitles.get") {
+        paramsObject.subtitle_format = "dfxp";
+        paramsObject.f_subtitle_length_max_deviation = "1";
+        if (duration !== undefined) {
+          paramsObject.f_subtitle_length = duration.toString();
+        }
+      }
+
+      if (duration !== undefined) {
+        paramsObject.q_duration = duration.toString();
+      }
+
+      const params = new URLSearchParams(paramsObject);
+      const signedUrlResult = await signRequestUrl(`${endpoint}?${params.toString()}`);
+
+      if (signedUrlResult.isErr()) {
+        return err(signedUrlResult.error.message);
+      }
+
+      return ok({
+        method: "GET" as const,
+        url: `${MUSIXMATCH_API_URL}${signedUrlResult.value}`,
+        headers: {
+          "accept-encoding": "gzip",
+          "x-mxm-endpoint": "background",
+          Cookie: this.cookie,
+        },
+      });
+    } catch (error: any) {
+      return err(error.message);
+    }
+  }
+
+  async getLyricsRequest(trackName: string, artistName: string, duration?: number) {
+    return this.buildRequestConfig("track.lyrics.get", trackName, artistName, duration);
+  }
+
+  async getSubtitleRequest(trackName: string, artistName: string, duration?: number) {
+    return this.buildRequestConfig("track.subtitles.get", trackName, artistName, duration);
+  }
+
   async getAllMeta(trackName: string, artistName: string, duration?: number): Promise<Result<AllMetaResponse, string>> {
     try {
       const baseParams = {

@@ -10,6 +10,16 @@ import {
 
 const stylesheetName = "yandex-music-mod-custom-themes-style";
 
+interface ModWorker extends Worker {
+  objectURL?: string;
+}
+
+declare global {
+  interface Window {
+    __workers: ModWorker[];
+  }
+}
+
 let disableVibeAnimationTimer = setInterval(() => {}, 1000 * 60 * 60);
 
 let customThemeEnabled = false;
@@ -217,11 +227,11 @@ function updateVibeBackgroundColor() {
     let match;
     if (computed.startsWith("color(srgb")) {
       match = computed.match(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)\)/);
-      if (!match) return null;
+      if (!match || match[1] === undefined || match[2] === undefined || match[3] === undefined) return null;
       return { r: parseFloat(match[1]), g: parseFloat(match[2]), b: parseFloat(match[3]) };
     } else if (computed.startsWith("rgb")) {
       match = computed.match(/rgb\((\d+), (\d+), (\d+)\)/);
-      if (!match) return null;
+      if (!match || match[1] === undefined || match[2] === undefined || match[3] === undefined) return null;
       return {
         r: parseInt(match[1], 10) / 255,
         g: parseInt(match[2], 10) / 255,
@@ -262,23 +272,32 @@ updateTheme();
 // Перехват запросов к backgroundWorker
 (function () {
   window.__workers = [];
-  const OrigWorker = window.Worker as any;
-  window.Worker = function (...args: any[]) {
-    const worker = new OrigWorker(...args);
+  const OrigWorker = window.Worker;
+  window.Worker = function (...args: ConstructorParameters<typeof Worker>) {
+    const worker = new OrigWorker(...args) as ModWorker;
     const origPostMessage = worker.postMessage;
+    const postMessage = origPostMessage.bind(worker) as (
+      message: unknown,
+      transferOrOptions?: Transferable[] | StructuredSerializeOptions,
+    ) => void;
     window.__workers.push(worker);
-    worker.postMessage = function (message, transfer) {
-      if (message?.payload?.backgroundColor || message?.payload?.collectionHue) {
-        if (!message?.payload?.isYandexMusicMod)
+    worker.postMessage = function (message: unknown, transferOrOptions?: Transferable[] | StructuredSerializeOptions) {
+      const payload = (message as { payload?: { backgroundColor?: unknown; collectionHue?: unknown; isYandexMusicMod?: unknown } } | null)
+        ?.payload;
+      if (payload?.backgroundColor || payload?.collectionHue) {
+        if (!payload?.isYandexMusicMod)
           setTimeout(() => {
             updateVibeBackgroundColor();
           }, 500);
       }
 
-      return origPostMessage.call(worker, message, transfer);
-    };
+      if (transferOrOptions) {
+        return postMessage(message, transferOrOptions);
+      }
+      return postMessage(message);
+    } as typeof worker.postMessage;
     return worker;
-  };
+  } as unknown as typeof Worker;
 
   const _atob = atob;
 
